@@ -1,11 +1,12 @@
-"""Glue: swap change logs between two devices over HTTP + JSON.
+"""Glue: the sync protocol over HTTP + JSON.
 
-GET  /changes   -> {"site": ..., "changes": [[tbl, pk, col, val, hlc], ...]}  (our whole log)
-POST /changes   <- the same shape; merges it and answers {"site": ..., "new": n}
-GET  /digest    -> {"site": ..., "digest": ...} for the notes table
+POST /sync/pull   <- our summary        -> the changes we're missing (a batch)
+POST /sync/push   <- a batch for them   -> {"site": ..., "new": n, ...}
+GET  /sync/hello  -> {"site": ..., "digest": ...}
 
-Step 1 sends the whole log every time. Sending only what the peer is missing is step 3.
-No authentication or encryption yet (step 7): anyone on the network can read and write.
+A sync with a peer is one pull and one push. Each side sends only what the other hasn't seen
+(see the seen tables in db.py). No authentication or encryption yet (step 7): anyone on the
+network can read and write.
 """
 
 import base64
@@ -13,11 +14,9 @@ import json
 import time
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
-from .db import Change, MergeError, MeshDB
-from .hlc import SITE_ID_PATTERN
+from .db import Change, MergeError, Message
 
 DEFAULT_PORT = 8470
 MAX_BODY_BYTES = 64 * 1024 * 1024
@@ -31,6 +30,9 @@ class SyncResult(NamedTuple):
     peer_site: str
     pulled_new: int  # changes we didn't have
     pushed_new: int  # changes the peer didn't have
+    dropped_for_deleted: int  # edits lost to "delete wins", on either side
+    changes_sent: int
+    changes_received: int
     bytes_sent: int
     bytes_received: int
     elapsed_ms: float
@@ -59,109 +61,73 @@ def decode_value(value):
     return value
 
 
-def encode_changes(site_id, changes):
+def encode_message(message):
     rows = []
-    for change in changes:
+    for change in message.changes:
         rows.append([change.tbl, encode_value(change.pk), change.col,
                      encode_value(change.val), change.hlc])
-    return json.dumps({"site": site_id, "changes": rows}, separators=(",", ":")).encode("utf-8")
+    body = {
+        "site": message.site,
+        "seen": message.seen,
+        "known": message.known,
+        "changes": rows,
+        "for": message.for_site,
+        "based_on": message.based_on,
+    }
+    return json.dumps(body, separators=(",", ":")).encode("utf-8")
 
 
-def decode_changes(body):
-    """Bytes -> (site_id, [Change]). The db checks each change's contents during merge."""
+def decode_message(body):
+    """Bytes -> Message. Only the shape is checked here; the db checks the contents."""
     try:
-        message = json.loads(body)
+        data = json.loads(body)
     except (ValueError, UnicodeDecodeError) as error:
         raise MergeError(f"not JSON: {error}") from error
-    if not isinstance(message, dict) or not isinstance(message.get("changes"), list):
-        raise MergeError("expected {\"site\": ..., \"changes\": [...]}")
-    site_id = check_site(message.get("site"))
+    if not isinstance(data, dict) or not isinstance(data.get("changes", []), list):
+        raise MergeError("expected a sync message object")
     changes = []
-    for row in message["changes"]:
+    for row in data.get("changes", []):
         if not isinstance(row, list) or len(row) != 5:
             raise MergeError(f"a change must be a list of 5 fields: {row!r:.60}")
         tbl, pk, col, val, hlc = row
         changes.append(Change(tbl, decode_value(pk), col, decode_value(val), hlc))
-    return site_id, changes
-
-
-def check_site(site_id):
-    if not isinstance(site_id, str) or SITE_ID_PATTERN.match(site_id) is None:
-        raise MergeError(f"bad site id: {site_id!r:.40}")
-    return site_id
-
-
-# ------------------------------------------------------------------------------------
-# Server
-# ------------------------------------------------------------------------------------
-
-
-def make_server(db_path, host="0.0.0.0", port=DEFAULT_PORT, log=None):
-    """An HTTP server for one database file. Call serve_forever() on the result.
-
-    Each request opens its own MeshDB: SQLite connections can't be shared across threads,
-    and the file's write lock keeps concurrent requests (and the CLI) in order.
-    """
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            db = MeshDB(db_path)
-            try:
-                if self.path == "/changes":
-                    self.send_body(200, encode_changes(db.site_id, db.changes()))
-                elif self.path == "/digest":
-                    self.send_json(200, {"site": db.site_id, "digest": db.digest("notes")})
-                else:
-                    self.send_json(404, {"error": f"no such path {self.path}"})
-            finally:
-                db.close()
-
-        def do_POST(self):
-            if self.path != "/changes":
-                self.send_json(404, {"error": f"no such path {self.path}"})
-                return
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self.send_json(413, {"error": f"body must be 1 to {MAX_BODY_BYTES} bytes"})
-                return
-            body = self.rfile.read(length)
-            db = MeshDB(db_path)
-            try:
-                peer_site, changes = decode_changes(body)
-                if peer_site == db.site_id:
-                    raise MergeError(copied_file_message())
-                new_count = db.merge(changes)
-                if log is not None:
-                    log(f"merged {new_count} new of {len(changes)} from {peer_site}")
-                self.send_json(200, {"site": db.site_id, "new": new_count})
-            except MergeError as error:
-                self.send_json(400, {"error": str(error)})
-            finally:
-                db.close()
-
-        def send_json(self, status, message):
-            self.send_body(status, json.dumps(message).encode("utf-8"))
-
-        def send_body(self, status, body):
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format, *args):
-            pass  # keep the terminal quiet; merges are reported through `log`
-
-    return ThreadingHTTPServer((host, port), Handler)
-
-
-def copied_file_message():
-    return ("both databases have the same site id: one file was copied from the other. "
-            "Run `meshlite init` on each device instead of copying the file.")
+    return Message(
+        site=data.get("site"),
+        seen=data.get("seen"),
+        known=data.get("known"),
+        changes=tuple(changes),
+        for_site=data.get("for"),
+        based_on=data.get("based_on"),
+    )
 
 
 # ------------------------------------------------------------------------------------
-# Client
+# Server side: called by the HTTP handler in app.py with a fresh MeshDB per request
+# ------------------------------------------------------------------------------------
+
+
+def handle_sync(db, path, body):
+    """Answer one sync request. Returns (status, JSON-able dict or bytes, event or None)."""
+    try:
+        message = decode_message(body)
+        if path == "/sync/pull":
+            batch = db.batch_for(message)
+            event = {"kind": "pull", "peer": message.site, "sent": len(batch.changes)}
+            return 200, encode_message(batch), event
+        if path == "/sync/push":
+            result = db.receive(message)
+            event = {"kind": "push", "peer": message.site, "new": result.new,
+                     "received": len(message.changes), "stale": result.stale,
+                     "dropped": result.dropped_for_deleted, "cleaned": result.cleaned}
+            return 200, {"site": db.site_id, "new": result.new,
+                         "dropped": result.dropped_for_deleted}, event
+        return 404, {"error": f"no such path {path}"}, None
+    except MergeError as error:
+        return 400, {"error": str(error)}, {"kind": "refused", "error": str(error)}
+
+
+# ------------------------------------------------------------------------------------
+# Client side
 # ------------------------------------------------------------------------------------
 
 
@@ -176,50 +142,68 @@ def peer_url(peer):
 
 
 def request(url, body=None, timeout=10):
-    """Returns (status, parsed JSON, raw bytes received)."""
+    """Returns (status, raw bytes received)."""
     req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
     if body is not None:
         req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            raw = response.read()
-            status = response.status
+            return response.status, response.read()
     except urllib.error.HTTPError as error:
-        raw = error.read()
-        status = error.code
+        return error.code, error.read()
     except (urllib.error.URLError, OSError) as error:
         raise SyncError(f"could not reach {url}: {getattr(error, 'reason', error)}") from error
+
+
+def error_text(raw):
     try:
-        return status, json.loads(raw), raw
+        return json.loads(raw).get("error", raw[:200])
+    except (ValueError, AttributeError):
+        return raw[:200]
+
+
+def hello(peer, timeout=3):
+    """The peer's site id and digest, or SyncError."""
+    status, raw = request(f"{peer_url(peer)}/sync/hello", timeout=timeout)
+    if status != 200:
+        raise SyncError(f"{peer} answered {status}")
+    try:
+        return json.loads(raw)
     except ValueError as error:
-        raise SyncError(f"{url} did not answer with JSON") from error
+        raise SyncError(f"{peer} did not answer with JSON") from error
 
 
 def sync_with_peer(db, peer, timeout=10):
-    """Pull the peer's log and merge it, then push ours. Both sides end with the union."""
+    """Pull what we're missing from the peer, then push what it's missing."""
     base = peer_url(peer)
     started = time.perf_counter()
 
-    status, message, received = request(f"{base}/changes", timeout=timeout)
+    summary_body = encode_message(db.summary())
+    status, received = request(f"{base}/sync/pull", body=summary_body, timeout=timeout)
     if status != 200:
-        raise SyncError(f"{base} refused to send changes: {message.get('error', status)}")
+        raise SyncError(f"{base} refused to send changes: {error_text(received)}")
     try:
-        peer_site, their_changes = decode_changes(received)
-    except MergeError as error:
-        raise SyncError(f"{base} sent a bad batch: {error}") from error
-    if peer_site == db.site_id:
-        raise SyncError(copied_file_message())
-    try:
-        pulled_new = db.merge(their_changes)
+        batch = decode_message(received)
+        pulled = db.receive(batch)
     except MergeError as error:
         raise SyncError(f"refused changes from {base}: {error}") from error
 
-    # Push everything we have, including what we just pulled: harmless, since merging is
-    # idempotent, and it keeps this step simple.
-    body = encode_changes(db.site_id, db.changes())
-    status, message, _ = request(f"{base}/changes", body=body, timeout=timeout)
+    push = db.batch_for(batch)
+    push_body = encode_message(push)
+    status, raw = request(f"{base}/sync/push", body=push_body, timeout=timeout)
     if status != 200:
-        raise SyncError(f"{base} refused our changes: {message.get('error', status)}")
+        raise SyncError(f"{base} refused our changes: {error_text(raw)}")
+    answer = json.loads(raw)
 
     elapsed_ms = (time.perf_counter() - started) * 1000
-    return SyncResult(peer_site, pulled_new, message["new"], len(body), len(received), elapsed_ms)
+    return SyncResult(
+        peer_site=batch.site,
+        pulled_new=pulled.new,
+        pushed_new=answer.get("new", 0),
+        dropped_for_deleted=pulled.dropped_for_deleted + answer.get("dropped", 0),
+        changes_sent=len(push.changes),
+        changes_received=len(batch.changes),
+        bytes_sent=len(summary_body) + len(push_body),
+        bytes_received=len(received) + len(raw),
+        elapsed_ms=elapsed_ms,
+    )

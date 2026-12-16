@@ -11,7 +11,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from meshlite.db import Change, ClockDriftError, MergeError, MeshDB, SchemaError, init_notes
+from meshlite.db import (DELETED, Change, ClockDriftError, MergeError, MeshDB, SchemaError,
+                         init_notes)
 from meshlite.hlc import HLCError, MAX_COUNTER, format_hlc, next_hlc, parse_hlc
 
 SITE_A = "a" * 16
@@ -54,19 +55,41 @@ def sync_pair(first, second):
 
 
 def winners_from_log(db):
-    """What the notes table must hold: for every cell, the value with the largest HLC."""
+    """What the notes table must hold, computed from the log alone: for every cell of a row
+    without a tombstone, the newest value. (Independent of db.py's own bookkeeping.)"""
+    deleted = set()
     best = {}
     for change in db.changes():
+        if change.tbl != "notes":
+            continue
+        if change.col == DELETED:
+            deleted.add(change.pk)
+            continue
         cell = (change.pk, change.col)
         if cell not in best or change.hlc > best[cell].hlc:
             best[cell] = change
     expected = {}
     for (note_id, column), change in best.items():
+        if note_id in deleted:
+            continue
         expected.setdefault(note_id, {"title": None, "body": None})[column] = change.val
     rows = []
     for note_id in sorted(expected):
         rows.append((note_id, expected[note_id]["title"], expected[note_id]["body"]))
     return rows
+
+
+def delete_note(db, note_id):
+    with db.write() as conn:
+        conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+
+
+def try_edit(db, note_id, column, value):
+    """An edit that is refused when the note was deleted on this device."""
+    try:
+        set_column(db, note_id, column, value)
+    except sqlite3.IntegrityError as error:
+        assert "deleted" in str(error)
 
 
 # ------------------------------------------------------------------------------------
@@ -128,16 +151,15 @@ def test_insert_and_update_are_logged_per_column():
     set_column(db, "n1", "title", "hello again")
     clock.advance(10)
     set_column(db, "n1", "title", "hello again")  # same value: nothing to log
+    # One entry per cell: the newest. The older title was replaced, not kept.
     logged = [(change.col, change.val) for change in db.changes()]
-    assert logged == [("title", "hello"), ("body", None), ("title", "hello again")]
+    assert logged == [("body", None), ("title", "hello again")]
+    assert db.verify() == []
 
 
-def test_deletes_and_key_changes_are_refused():
+def test_key_changes_are_refused():
     db, _ = make_replica()
     set_column(db, "n1", "title", "x")
-    with pytest.raises(sqlite3.DatabaseError, match="delete"):
-        with db.write() as conn:
-            conn.execute("DELETE FROM notes WHERE id = 'n1'")
     with pytest.raises(sqlite3.DatabaseError, match="primary key"):
         with db.write() as conn:
             conn.execute("UPDATE notes SET id = 'n2' WHERE id = 'n1'")
@@ -177,7 +199,9 @@ def test_track_refuses_tables_it_cannot_sync():
         conn.execute("CREATE TABLE two_keys(a TEXT, b TEXT, title TEXT, PRIMARY KEY (a, b))")
         conn.execute("CREATE TABLE strict_column(id TEXT PRIMARY KEY, title TEXT NOT NULL)")
         conn.execute("CREATE TABLE ok_column(id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '')")
-    for table in ["no_key", "two_keys", "strict_column", "missing_table"]:
+        # Auto-numbered keys collide across devices: refused.
+        conn.execute("CREATE TABLE number_key(id INTEGER PRIMARY KEY, title TEXT)")
+    for table in ["no_key", "two_keys", "strict_column", "missing_table", "number_key"]:
         with pytest.raises(SchemaError):
             db.track(table)
     db.track("ok_column")
@@ -252,6 +276,8 @@ def test_clock_drift_refuses_the_whole_batch():
         Change("notes", "n1", "title", "x", "not an hlc"),
         Change("notes", "n1", "title", ["not", "a", "value"], format_hlc(1, 0, SITE_A)),
         Change("notes", None, "title", "x", format_hlc(1, 0, SITE_A)),
+        Change("notes", 5, "title", "x", format_hlc(1, 0, SITE_A)),  # key must be text
+        Change("notes", "n1", DELETED, "a tombstone has no value", format_hlc(1, 0, SITE_A)),
     ],
 )
 def test_bad_changes_are_refused(change):
@@ -286,36 +312,46 @@ def test_every_sqlite_value_type_survives_a_merge():
 note_ids = st.sampled_from(["n1", "n2", "n3"])
 columns = st.sampled_from(["title", "body"])
 values = st.one_of(st.none(), st.text(max_size=5), st.integers(-3, 3))
+edit_steps = st.tuples(st.just("edit"), st.integers(0, 2), note_ids, columns, values)
+delete_steps = st.tuples(st.just("delete"), st.integers(0, 2), note_ids)
 
 
-def edits_on(replica_count):
-    return st.lists(
-        st.tuples(st.integers(0, replica_count - 1), note_ids, columns, values,
-                  st.integers(0, 3)),  # milliseconds to wait before the edit
-        max_size=25,
-    )
-
-
-@settings(max_examples=150, deadline=None)
-@given(edits=edits_on(3), seed=st.integers(0, 10**6))
-def test_merge_order_does_not_matter(edits, seed):
+@settings(max_examples=200, deadline=None)
+@given(
+    steps=st.lists(
+        st.one_of(edit_steps, delete_steps,
+                  st.tuples(st.just("sync"), st.integers(0, 2), st.integers(0, 2)),
+                  st.tuples(st.just("wait"), st.integers(0, 2), st.integers(0, 5))),
+        max_size=30,
+    ),
+    seed=st.integers(0, 10**6),
+)
+def test_merge_order_does_not_matter(steps, seed):
     writers = []
     for skew_ms in [0, 3, -2]:  # small clock differences between devices
         writers.append(make_replica(start_ms=1_700_000_000_000 + skew_ms))
-    for replica_index, note_id, column, value, wait_ms in edits:
-        db, clock = writers[replica_index]
-        clock.advance(wait_ms)
-        set_column(db, note_id, column, value)
 
-    all_changes = []
-    for db, _ in writers:
-        all_changes.extend(db.changes())
+    # Every entry any device ever held, including ones replaced later.
+    every_entry = set()
+    for step in steps:
+        if step[0] == "edit":
+            _, index, note_id, column, value = step
+            try_edit(writers[index][0], note_id, column, value)
+        elif step[0] == "delete":
+            _, index, note_id = step
+            delete_note(writers[index][0], note_id)
+        elif step[0] == "sync":
+            sync_pair(writers[step[1]][0], writers[step[2]][0])
+        else:
+            writers[step[1]][1].advance(step[2])
+        for db, _ in writers:
+            every_entry.update(db.changes())
 
     rng = random.Random(seed)
     digests = set()
     for _ in range(3):
         reader, _ = make_replica()
-        shuffled = list(all_changes)
+        shuffled = sorted(every_entry, key=lambda change: (change.hlc, change.tbl, change.pk, change.col))
         rng.shuffle(shuffled)
         # Merge in random-sized pieces, some of them twice.
         position = 0
@@ -327,22 +363,21 @@ def test_merge_order_does_not_matter(edits, seed):
                 reader.merge(piece)
             position += size
         assert reader.rows("notes") == winners_from_log(reader)
+        assert reader.verify() == []
         digests.add(reader.digest("notes"))
     assert len(digests) == 1
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=200, deadline=None)
 @given(
     steps=st.lists(
-        st.one_of(
-            st.tuples(st.just("edit"), st.integers(0, 2), note_ids, columns, values),
-            st.tuples(st.just("sync"), st.integers(0, 2), st.integers(0, 2)),
-            st.tuples(st.just("wait"), st.integers(0, 2), st.integers(0, 2000)),
-        ),
+        st.one_of(edit_steps, delete_steps,
+                  st.tuples(st.just("sync"), st.integers(0, 2), st.integers(0, 2)),
+                  st.tuples(st.just("wait"), st.integers(0, 2), st.integers(0, 2000))),
         max_size=40,
     )
 )
-def test_random_edits_and_syncs_converge(steps):
+def test_random_edits_deletes_and_syncs_converge(steps):
     replicas = []
     for skew_ms in [0, 40_000, -40_000]:  # clocks 80 s apart, and waits add more
         replicas.append(make_replica(start_ms=1_700_000_000_000 + skew_ms))
@@ -351,18 +386,26 @@ def test_random_edits_and_syncs_converge(steps):
     for db, _ in replicas:
         db.max_drift_ms = 10**12
 
+    deleted_here = [set(), set(), set()]  # notes each device has seen deleted
     for step in steps:
         if step[0] == "edit":
             _, index, note_id, column, value = step
-            set_column(replicas[index][0], note_id, column, value)
+            try_edit(replicas[index][0], note_id, column, value)
+        elif step[0] == "delete":
+            _, index, note_id = step
+            delete_note(replicas[index][0], note_id)
         elif step[0] == "sync":
-            _, first, second = step
-            sync_pair(replicas[first][0], replicas[second][0])
+            sync_pair(replicas[step[1]][0], replicas[step[2]][0])
         else:
-            _, index, wait_ms = step
-            replicas[index][1].advance(wait_ms)
-        for db, _ in replicas:
+            replicas[step[1]][1].advance(step[2])
+        for index, (db, _) in enumerate(replicas):
             assert db.rows("notes") == winners_from_log(db)
+            for change in db.changes():
+                if change.col == DELETED:
+                    deleted_here[index].add(change.pk)
+            # Deleted rows never come back.
+            for note_id, _, _ in db.rows("notes"):
+                assert note_id not in deleted_here[index]
 
     # Reconnect everyone: A<->B, B<->C, then A<->B again carries C's changes to A.
     sync_pair(replicas[0][0], replicas[1][0])
@@ -370,5 +413,6 @@ def test_random_edits_and_syncs_converge(steps):
     sync_pair(replicas[0][0], replicas[1][0])
     final_digests = set()
     for db, _ in replicas:
+        assert db.verify() == []
         final_digests.add(db.digest("notes"))
     assert len(final_digests) == 1

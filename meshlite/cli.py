@@ -1,8 +1,9 @@
-"""Glue: a small command line for the step 1 two-laptop test.
+"""Glue: a small command line.
 
     meshlite init                      create notes.db with a new site id
     meshlite add "Title" "Body"        add a note (prints its id)
-    meshlite edit ID --title T --body B
+    meshlite edit ID --title T --body B   (ID: the full id or any unique part of it)
+    meshlite delete ID
     meshlite list
     meshlite serve [--port 8470]       let peers sync with this laptop
     meshlite sync 192.168.1.5[:8470]   swap changes with a peer that is serving
@@ -14,10 +15,11 @@ Every command takes --db PATH (default: notes.db in the current folder).
 import argparse
 import os
 import sys
-import uuid
+import time
 
 from .db import MeshDB, MeshliteError, init_notes
-from .net import DEFAULT_PORT, SyncError, make_server, sync_with_peer
+from .net import DEFAULT_PORT, SyncError, sync_with_peer
+from .node import Node
 
 
 def open_db(path, must_exist=True):
@@ -43,29 +45,48 @@ def command_init(args):
 
 def command_add(args):
     db = open_db(args.db)
-    # Random ids so two laptops adding notes offline don't pick the same one.
-    # (Ids that provably can't collide are step 2.)
-    note_id = uuid.uuid4().hex[:12]
     with db.write() as conn:
+        note_id = db.new_id()  # '<site id>-<n>': no other device makes the same id
         conn.execute(
             "INSERT INTO notes(id, title, body) VALUES (?, ?, ?)", (note_id, args.title, args.body)
         )
     print(note_id)
 
 
+def find_note(db, fragment):
+    """The one note whose id contains `fragment`; exits with a message otherwise."""
+    matches = []
+    for row in db.rows("notes"):
+        if fragment in row[0]:
+            matches.append(row[0])
+    if fragment in matches:
+        return fragment
+    if not matches:
+        sys.exit(f"no note with an id containing {fragment!r}")
+    if len(matches) > 1:
+        sys.exit(f"{fragment!r} matches {len(matches)} notes: give more of the id")
+    return matches[0]
+
+
 def command_edit(args):
     if args.title is None and args.body is None:
         sys.exit("nothing to change: give --title and/or --body")
     db = open_db(args.db)
+    note_id = find_note(db, args.id)
     with db.write() as conn:
-        found = conn.execute("SELECT 1 FROM notes WHERE id = ?", (args.id,)).fetchone()
-        if found is None:
-            sys.exit(f"no note with id {args.id}")
         if args.title is not None:
-            conn.execute("UPDATE notes SET title = ? WHERE id = ?", (args.title, args.id))
+            conn.execute("UPDATE notes SET title = ? WHERE id = ?", (args.title, note_id))
         if args.body is not None:
-            conn.execute("UPDATE notes SET body = ? WHERE id = ?", (args.body, args.id))
-    print(f"updated {args.id}")
+            conn.execute("UPDATE notes SET body = ? WHERE id = ?", (args.body, note_id))
+    print(f"updated {note_id}")
+
+
+def command_delete(args):
+    db = open_db(args.db)
+    note_id = find_note(db, args.id)
+    with db.write() as conn:
+        conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+    print(f"deleted {note_id}")
 
 
 def command_list(args):
@@ -81,15 +102,21 @@ def command_serve(args):
     db = open_db(args.db)
     # flush=True: show each merge at once, also when the output goes to a file.
     try:
-        server = make_server(args.db, host=args.host, port=args.port,
-                             log=lambda message: print(message, flush=True))
+        node = Node(args.db, host=args.host, port=args.port)
     except OSError as error:
         sys.exit(f"can't listen on {args.host}:{args.port}: {error.strerror} "
                  "(another `meshlite serve` running? try --port)")
     print(f"serving {args.db} (site {db.site_id}) on {args.host}:{args.port}; Ctrl+C to stop")
     print("no encryption or authentication yet: use a network you trust", flush=True)
     try:
-        server.serve_forever()
+        last_seen = 0
+        node.start()
+        while True:
+            time.sleep(0.5)
+            for event in node.events.after(last_seen):
+                last_seen = event["n"]
+                details = ", ".join(f"{k} {v}" for k, v in event.items() if k not in ("n", "time", "kind"))
+                print(f"{event['kind']}: {details}", flush=True)
     except KeyboardInterrupt:
         print("stopped")
 
@@ -105,13 +132,16 @@ def command_sync(args):
         f"sent {result.pushed_new} new, {result.bytes_sent} B out, "
         f"{result.bytes_received} B in, {result.elapsed_ms:.0f} ms"
     )
-    print(f"digest {db.digest('notes')}")
+    if result.dropped_for_deleted:
+        print(f"{result.dropped_for_deleted} edits were to notes deleted on the other side, "
+              "so they were dropped (a delete wins over an edit)")
+    print(f"digest {db.digest()}")
 
 
 def command_digest(args):
     db = open_db(args.db)
-    print(f"{db.digest('notes')}  ({len(db.rows('notes'))} notes, "
-          f"{len(db.changes())} log entries, site {db.site_id})")
+    print(f"{db.digest()}  ({len(db.rows('notes'))} notes, {len(db.changes())} log entries, "
+          f"{db.tombstone_count()} tombstones, site {db.site_id})")
 
 
 def main(argv=None):
@@ -131,6 +161,10 @@ def main(argv=None):
     edit.add_argument("--title")
     edit.add_argument("--body")
     edit.set_defaults(run=command_edit)
+
+    remove = commands.add_parser("delete", help="delete a note on every device")
+    remove.add_argument("id")
+    remove.set_defaults(run=command_delete)
 
     commands.add_parser("list", help="show notes").set_defaults(run=command_list)
 
