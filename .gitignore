@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+
+# Local notes and tool settings (never committed)
+notes/
+CLAUDE.local.md
+.claude/settings.local.json

@@ -1,0 +1,19 @@
+[project]
+name = "meshlite"
+version = "0.1.0"
+description = "Peer-to-peer sync for SQLite: CRDT merge per column, no server"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+meshlite = "meshlite.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "hypothesis>=6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
