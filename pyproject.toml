@@ -3,7 +3,9 @@ name = "meshlite"
 version = "0.1.0"
 description = "Peer-to-peer sync for SQLite: CRDT merge per column, no server"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "zeroconf>=0.154.1",
+]
 
 [project.scripts]
 meshlite = "meshlite.cli:main"

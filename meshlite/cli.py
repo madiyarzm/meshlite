@@ -14,6 +14,7 @@ Every command takes --db PATH (default: notes.db in the current folder).
 
 import argparse
 import os
+import signal
 import sys
 import time
 
@@ -98,16 +99,23 @@ def command_list(args):
         print(f"{note_id}  {short(title, 24):<24}  {short(body)}")
 
 
+def stop_on_sigterm(signal_number, frame):
+    raise KeyboardInterrupt
+
+
 def command_serve(args):
     db = open_db(args.db)
     # flush=True: show each merge at once, also when the output goes to a file.
     try:
-        node = Node(args.db, host=args.host, port=args.port)
+        node = Node(args.db, host=args.host, port=args.port, peers=args.peer,
+                    discover=not args.no_mdns)
     except OSError as error:
         sys.exit(f"can't listen on {args.host}:{args.port}: {error.strerror} "
                  "(another `meshlite serve` running? try --port)")
-    print(f"serving {args.db} (site {db.site_id}) on {args.host}:{args.port}; Ctrl+C to stop")
+    print(f"serving {args.db} (site {db.site_id}) on {args.host}:{node.port}; Ctrl+C to stop")
     print("no encryption or authentication yet: use a network you trust", flush=True)
+    # A plain `kill` (SIGTERM) stops cleanly too, so the mDNS advertisement is withdrawn.
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
     try:
         last_seen = 0
         node.start()
@@ -119,6 +127,8 @@ def command_serve(args):
                 print(f"{event['kind']}: {details}", flush=True)
     except KeyboardInterrupt:
         print("stopped")
+    finally:
+        node.stop()
 
 
 def command_sync(args):
@@ -171,6 +181,10 @@ def main(argv=None):
     serve = commands.add_parser("serve", help="accept syncs from peers")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.add_argument("--peer", action="append", default=[],
+                       help="a peer's address (HOST:PORT); repeat for more. Needed only where "
+                            "mDNS is blocked")
+    serve.add_argument("--no-mdns", action="store_true", help="don't advertise or browse by mDNS")
     serve.set_defaults(run=command_serve)
 
     sync = commands.add_parser("sync", help="swap changes with a serving peer")

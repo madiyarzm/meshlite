@@ -19,6 +19,7 @@ from typing import NamedTuple
 from .db import Change, MergeError, Message
 
 DEFAULT_PORT = 8470
+PORT_HEADER = "X-Meshlite-Port"
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
@@ -141,11 +142,13 @@ def peer_url(peer):
     return peer.rstrip("/")
 
 
-def request(url, body=None, timeout=10):
+def request(url, body=None, timeout=10, headers=None):
     """Returns (status, raw bytes received)."""
     req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
     if body is not None:
         req.add_header("Content-Type", "application/json")
+    for name, value in (headers or {}).items():
+        req.add_header(name, value)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
             return response.status, response.read()
@@ -173,13 +176,19 @@ def hello(peer, timeout=3):
         raise SyncError(f"{peer} did not answer with JSON") from error
 
 
-def sync_with_peer(db, peer, timeout=10):
-    """Pull what we're missing from the peer, then push what it's missing."""
+def sync_with_peer(db, peer, timeout=10, my_port=None):
+    """Pull what we're missing from the peer, then push what it's missing.
+
+    my_port: the port our own server listens on. Sent along so the peer can sync back with us
+    even if it can't discover us (no mDNS on the network).
+    """
     base = peer_url(peer)
     started = time.perf_counter()
+    headers = {PORT_HEADER: str(my_port)} if my_port else None
 
     summary_body = encode_message(db.summary())
-    status, received = request(f"{base}/sync/pull", body=summary_body, timeout=timeout)
+    status, received = request(f"{base}/sync/pull", body=summary_body, timeout=timeout,
+                               headers=headers)
     if status != 200:
         raise SyncError(f"{base} refused to send changes: {error_text(received)}")
     try:
@@ -190,7 +199,7 @@ def sync_with_peer(db, peer, timeout=10):
 
     push = db.batch_for(batch)
     push_body = encode_message(push)
-    status, raw = request(f"{base}/sync/push", body=push_body, timeout=timeout)
+    status, raw = request(f"{base}/sync/push", body=push_body, timeout=timeout, headers=headers)
     if status != 200:
         raise SyncError(f"{base} refused our changes: {error_text(raw)}")
     answer = json.loads(raw)
