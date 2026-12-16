@@ -32,6 +32,8 @@ class SyncResult(NamedTuple):
     pulled_new: int  # changes we didn't have
     pushed_new: int  # changes the peer didn't have
     dropped_for_deleted: int  # edits lost to "delete wins", on either side
+    peer_digest: str  # the peer's digest right after the sync
+    removed_own: int  # rows we had changed that the peer's tombstones removed here
     changes_sent: int
     changes_received: int
     bytes_sent: int
@@ -119,9 +121,11 @@ def handle_sync(db, path, body):
             result = db.receive(message)
             event = {"kind": "push", "peer": message.site, "new": result.new,
                      "received": len(message.changes), "stale": result.stale,
-                     "dropped": result.dropped_for_deleted, "cleaned": result.cleaned}
+                     "dropped": result.dropped_for_deleted, "cleaned": result.cleaned,
+                     "removed_own": result.removed_own}
+            # Our digest after merging: equal to the sender's = the same data.
             return 200, {"site": db.site_id, "new": result.new,
-                         "dropped": result.dropped_for_deleted}, event
+                         "dropped": result.dropped_for_deleted, "digest": db.digest()}, event
         return 404, {"error": f"no such path {path}"}, None
     except MergeError as error:
         return 400, {"error": str(error)}, {"kind": "refused", "error": str(error)}
@@ -189,6 +193,8 @@ def sync_with_peer(db, peer, timeout=10, my_port=None):
     summary_body = encode_message(db.summary())
     status, received = request(f"{base}/sync/pull", body=summary_body, timeout=timeout,
                                headers=headers)
+    if status == 503:
+        raise SyncError(f"{base} is offline (its offline switch is on)")
     if status != 200:
         raise SyncError(f"{base} refused to send changes: {error_text(received)}")
     try:
@@ -210,6 +216,8 @@ def sync_with_peer(db, peer, timeout=10, my_port=None):
         pulled_new=pulled.new,
         pushed_new=answer.get("new", 0),
         dropped_for_deleted=pulled.dropped_for_deleted + answer.get("dropped", 0),
+        peer_digest=answer.get("digest", ""),
+        removed_own=pulled.removed_own,
         changes_sent=len(push.changes),
         changes_received=len(batch.changes),
         bytes_sent=len(summary_body) + len(push_body),

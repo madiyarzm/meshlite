@@ -1,0 +1,63 @@
+/* Shared by the notes app and the dashboard. Tokens and components from the meshsync
+   dashboard (meshsync/web/dashboard.html). Nothing loads from the internet: these pages must
+   work offline, so fonts are the ones the system already has. */
+:root {
+  --ground: #f3f5f4;
+  --sheet: #ffffff;
+  --ink: #1e2a2f;
+  --muted: #5f6f75;
+  --faint: #98a5a9;
+  --rule: #dce1df;
+  --merge: #1f8a70;   /* data merged by CRDT: in sync */
+  --vote: #3b4cca;    /* agreement by Raft (step 6); also focus */
+  --behind: #a86c12;  /* not in sync yet */
+  --cut: #b8382b;     /* offline, unreachable, refused */
+  --font: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --note: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141a1c;
+    --sheet: #1c2427;
+    --ink: #e3e9e7;
+    --muted: #9aa9ad;
+    --faint: #6c7a7e;
+    --rule: #2e393c;
+    --merge: #3fb08f;
+    --vote: #8a96f2;
+    --behind: #d39a3c;
+    --cut: #e2675a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--font); font-size: 15px; }
+body { line-height: 1.45; font-variant-numeric: tabular-nums; }
+h1, h2, h3, p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--vote); outline-offset: 2px; }
+a { color: inherit; }
+
+.bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; min-height: 52px; padding: 8px 20px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.bar h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.bar .spacer { flex: 1; }
+.bar a { font-size: 14px; color: var(--muted); }
+.bar a:hover { color: var(--ink); }
+
+.btn { background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+.btn.danger { color: var(--cut); }
+.btn.danger.armed { background: var(--cut); border-color: var(--cut); color: #fff; }
+.btn.offline { border-color: var(--cut); color: var(--cut); }
+
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+.same .dot, .dot.same { background: var(--merge); }
+.syncing .dot, .dot.syncing { background: var(--behind); }
+.away .dot, .dot.away { background: var(--cut); }
+
+.hint { font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -352,3 +352,16 @@ def test_timestamps_from_one_device_only_increase():
         if step % 4 == 0:
             delete(db, note_id)
     assert stamps == sorted(stamps)
+
+
+def test_receive_reports_own_changed_rows_removed_by_a_delete():
+    laptop_a, _ = make_device()
+    laptop_b, _ = make_device()
+    note_id = add_note(laptop_a, "note")
+    sync(laptop_a, laptop_b)
+    edit(laptop_b, note_id, "title", "B's edit")
+    delete(laptop_a, note_id)
+    # B hears about the delete: the note it changed is gone.
+    result = laptop_b.receive(laptop_a.batch_for(laptop_b.summary()))
+    assert result.removed_own == 1
+    assert laptop_b.rows("notes") == []

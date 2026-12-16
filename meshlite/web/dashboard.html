@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meshlite dashboard</title>
+<link rel="stylesheet" href="/base.css">
+<style>
+  /* Layout and components reused from the meshsync dashboard: header + three columns. */
+  .shell { display: grid; grid-template-columns: 300px minmax(0, 1fr) 340px; min-height: calc(100vh - 53px); }
+  .col { padding: 18px 20px 28px; min-width: 0; }
+  .col + .col { border-left: 1px solid var(--rule); }
+  .side { background: var(--sheet); }
+  @media (max-width: 1180px) { .shell { grid-template-columns: 300px minmax(0, 1fr); } .guide { grid-column: 1 / -1; border-left: 0 !important; border-top: 1px solid var(--rule); } }
+  @media (max-width: 760px) { .shell { grid-template-columns: minmax(0, 1fr); } .col + .col { border-left: 0; border-top: 1px solid var(--rule); } }
+
+  section + section { margin-top: 22px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+  .name { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .site { font-size: 13px; color: var(--muted); word-break: break-all; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; text-align: right; }
+  .seen { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .seen li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+  .seen li:last-child { border-bottom: 0; }
+  .seen span { color: var(--muted); }
+
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; vertical-align: middle; padding: 11px 14px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  th { font-weight: 600; background: color-mix(in srgb, var(--ground) 40%, var(--sheet)); }
+  td.device b { display: block; font-size: 15px; }
+  td.device small { color: var(--muted); }
+  td .state { display: inline-flex; align-items: center; gap: 7px; }
+  td small { color: var(--muted); }
+  .data.same { color: var(--merge); font-weight: 600; }
+  .data.diff { color: var(--behind); font-weight: 600; }
+  .table-wrap { overflow-x: auto; }
+  .verdict { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--sheet); border: 1px solid var(--rule); font-size: 16px; }
+  .verdict.split { border-color: var(--behind); }
+
+  .log ol { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow: auto; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; }
+  .log li { display: grid; grid-template-columns: 70px 64px minmax(0, 1fr); gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .log li:last-child { border-bottom: 0; }
+  .log time { color: var(--faint); }
+  .log .kind { font-size: 12px; font-weight: 700; padding-top: 2px; }
+  .kind.merge { color: var(--merge); } .kind.cut { color: var(--cut); } .kind.behind { color: var(--behind); } .kind.plain { color: var(--ink); }
+  .log li.empty { display: block; color: var(--faint); }
+
+  .guide details { border-bottom: 1px solid var(--rule); padding: 10px 0; }
+  .guide details:first-of-type { border-top: 1px solid var(--rule); }
+  .guide summary { cursor: pointer; font-weight: 600; font-size: 15px; list-style: none; display: flex; justify-content: space-between; gap: 10px; }
+  .guide summary::after { content: '+'; color: var(--muted); }
+  .guide details[open] summary::after { content: '\2212'; }
+  .guide summary::-webkit-details-marker { display: none; }
+  .guide .body { margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .guide .body p + p, .guide .body p + ol, .guide .body ol + p { margin-top: 8px; }
+  .guide ol { margin: 0; padding-left: 20px; }
+  .guide li + li { margin-top: 4px; }
+  .guide code { font-size: 13px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>meshlite</h1>
+  <span class="hint" id="summary"></span>
+  <span class="spacer"></span>
+  <a href="/">Notes</a>
+</header>
+
+<div class="shell">
+  <aside class="col side">
+    <section>
+      <p class="name" id="name">This device</p>
+      <p class="site" id="site"></p>
+      <div class="actions">
+        <button class="btn" id="offline" type="button">Go offline</button>
+        <button class="btn" id="sync-now" type="button">Sync now</button>
+      </div>
+    </section>
+    <section>
+      <h2>On this device</h2>
+      <dl class="facts" id="facts"></dl>
+    </section>
+    <section>
+      <h2>Has every change up to</h2>
+      <ul class="seen" id="seen"></ul>
+      <p class="hint" style="margin-top:6px">From each device: how far this one has all of its changes. Syncs send only what is newer.</p>
+    </section>
+  </aside>
+
+  <main class="col">
+    <section>
+      <h2>Devices</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Device</th><th>Connection</th><th>Last sync</th><th>Data</th></tr></thead>
+          <tbody id="devices"></tbody>
+        </table>
+      </div>
+      <p class="verdict" id="verdict"></p>
+    </section>
+    <section class="log">
+      <h2>What happened</h2>
+      <ol id="log"><li class="empty">Nothing yet. Edit a note, or start another device on this Wi-Fi.</li></ol>
+    </section>
+  </main>
+
+  <aside class="col guide">
+    <details open>
+      <summary>What this shows</summary>
+      <div class="body">
+        <p>Every device keeps a full copy of the notes. Devices on the same Wi-Fi find each other and swap only the changes the other is missing, every 2 seconds and right after an edit.</p>
+        <p>Edits to different parts of a note both survive. When two devices change the same field, the later change wins on every device. A delete wins over an edit made without knowing about it.</p>
+      </div>
+    </details>
+    <details>
+      <summary>Try editing offline</summary>
+      <div class="body">
+        <ol>
+          <li>Press <b>Go offline</b> on one device (or turn its Wi-Fi off).</li>
+          <li>Edit the same note on both devices: one the title, the other the text.</li>
+          <li>Press <b>Go online</b>. Within a few seconds both show both edits, and the table says <b>same data</b>.</li>
+        </ol>
+      </div>
+    </details>
+    <details>
+      <summary>Devices don't find each other</summary>
+      <div class="body">
+        <p>Both must be on the same Wi-Fi with <code>meshlite serve</code> running. On macOS, allow the terminal to find devices on the local network, and allow incoming connections.</p>
+        <p>Some networks (often campus Wi-Fi) block discovery. Give one device the other's address: <code>meshlite serve --peer 192.168.1.23:8470</code>. The other side learns the way back.</p>
+      </div>
+    </details>
+    <details>
+      <summary>What "has every change up to" means</summary>
+      <div class="body">
+        <p>Each device remembers, for every other device, the newest change up to which it has everything. When two devices sync they compare these lists and send only newer changes. A deleted note's marker is removed once every known device has it.</p>
+      </div>
+    </details>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let names = {};
+let lastEvent = 0;
+let offline = false;
+
+async function getJSON(path, options) {
+  const response = await fetch(path, options);
+  return response.json();
+}
+
+function ago(seconds) {
+  if (seconds === null || seconds === undefined) return "never";
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
+}
+
+function hlcTime(hlc) { return Number(hlc.slice(0, 15)); }
+function nameOf(site) { return names[site] || (site ? site.slice(0, 6) : "?"); }
+
+function cell(row, html) {
+  const td = document.createElement("td");
+  td.innerHTML = html;
+  row.append(td);
+  return td;
+}
+
+function escapeText(text) {
+  const span = document.createElement("span");
+  span.textContent = text ?? "";
+  return span.innerHTML;
+}
+
+function renderNode(node) {
+  offline = node.offline;
+  names = { [node.site]: node.name };
+  for (const peer of node.peers) names[peer.site] = peer.name;
+
+  $("name").textContent = node.name;
+  $("site").textContent = `site ${node.site}, port ${node.port}`;
+  $("offline").textContent = offline ? "Go online" : "Go offline";
+  $("offline").classList.toggle("offline", offline);
+
+  const facts = [
+    ["Notes", node.tables.notes ?? 0],
+    ["Log entries", node.log_entries],
+    ["Deleted-note markers", node.tombstones],
+    ["Devices known", node.known_devices.length],
+    ["Discovery", node.discovery ? "mDNS on" : "off (peers by hand)"],
+    ["Digest", node.digest.slice(0, 12)],
+  ];
+  $("facts").replaceChildren();
+  for (const [label, value] of facts) {
+    const dt = document.createElement("dt"); dt.textContent = label;
+    const dd = document.createElement("dd"); dd.textContent = value;
+    $("facts").append(dt, dd);
+  }
+
+  $("seen").replaceChildren();
+  const entries = Object.entries(node.seen).sort((a, b) => b[1].localeCompare(a[1]));
+  if (entries.length === 0) $("seen").innerHTML = '<li><span>No changes yet</span></li>';
+  for (const [site, hlc] of entries) {
+    const li = document.createElement("li");
+    li.innerHTML = `<b>${escapeText(site === node.site ? `${node.name} (this one)` : nameOf(site))}</b><span>${ago((Date.now() - hlcTime(hlc)) / 1000)}</span>`;
+    $("seen").append(li);
+  }
+
+  const body = $("devices");
+  body.replaceChildren();
+  const selfRow = document.createElement("tr");
+  cell(selfRow, `<b>${escapeText(node.name)}</b><small>this device</small>`).className = "device";
+  cell(selfRow, `<span class="state ${offline ? "away" : "same"}"><i class="dot"></i>${offline ? "offline" : "online"}</span>`);
+  cell(selfRow, "<small>—</small>");
+  cell(selfRow, `<small>${escapeText(node.digest.slice(0, 8))}</small>`);
+  body.append(selfRow);
+
+  let same = 0;
+  for (const peer of node.peers) {
+    const row = document.createElement("tr");
+    cell(row, `<b>${escapeText(peer.name)}</b><small>${escapeText(peer.site.slice(0, 12))}</small>`).className = "device";
+    const kind = peer.state === "ok" ? "same" : peer.state === "new" ? "syncing" : "away";
+    const stateText = { ok: "connected", new: "connecting", offline: "offline", unreachable: "can't reach", refused: "refused" }[peer.state] || peer.state;
+    cell(row, `<span class="state ${kind}"><i class="dot"></i>${stateText}</span><br><small>${escapeText(peer.address)}, found by ${escapeText(peer.source)}</small>${peer.last_error ? `<br><small>${escapeText(peer.last_error)}</small>` : ""}`);
+    const result = peer.last_result;
+    const syncText = peer.last_sync ? `${ago(Date.now() / 1000 - peer.last_sync)}` : "never";
+    const detail = result ? `<br><small>got ${result.pulled_new}, sent ${result.pushed_new}, ${Math.round(result.elapsed_ms)} ms</small>` : "";
+    cell(row, `${syncText}${detail}`);
+    cell(row, peer.same_data ? '<span class="data same">same data</span>' : '<span class="data diff">different</span>');
+    if (peer.same_data) same += 1;
+    body.append(row);
+  }
+
+  const verdict = $("verdict");
+  verdict.classList.remove("split");
+  if (offline) {
+    verdict.textContent = "This device is offline. Edits stay here and sync when it goes back online.";
+    verdict.classList.add("split");
+  } else if (node.peers.length === 0) {
+    verdict.textContent = "No other devices yet. Start meshlite on another device on this Wi-Fi.";
+  } else if (same === node.peers.length) {
+    verdict.textContent = `All ${node.peers.length + 1} devices have the same data.`;
+  } else {
+    verdict.textContent = `${same} of ${node.peers.length} other devices have the same data as this one; the rest are catching up or unreachable.`;
+    verdict.classList.add("split");
+  }
+  $("summary").textContent = `${node.peers.length} other device${node.peers.length === 1 ? "" : "s"}`;
+}
+
+function describe(event) {
+  const peer = nameOf(event.peer);
+  switch (event.kind) {
+    case "sync": {
+      let text = `Synced with ${peer}: got ${event.got} new, sent ${event.sent} new (${event.ms} ms, ${event.bytes} bytes)`;
+      if (event.dropped) text += `. ${event.dropped} edit${event.dropped === 1 ? "" : "s"} to deleted notes dropped`;
+      if (event.removed_own) text += `. ${event.removed_own} note${event.removed_own === 1 ? "" : "s"} changed here ${event.removed_own === 1 ? "was" : "were"} deleted there`;
+      return ["sync", "merge", text];
+    }
+    case "push": {
+      let text = `${peer} sent ${event.received} change${event.received === 1 ? "" : "s"}, ${event.new} new`;
+      if (event.stale) text = `${peer} sent an old batch that arrived late; ignored`;
+      if (event.dropped) text += `. ${event.dropped} edit${event.dropped === 1 ? "" : "s"} to deleted notes dropped`;
+      if (event.removed_own) text += `. ${event.removed_own} note${event.removed_own === 1 ? "" : "s"} changed here ${event.removed_own === 1 ? "was" : "were"} deleted there`;
+      if (event.cleaned) text += `. Removed ${event.cleaned} deleted-note marker${event.cleaned === 1 ? "" : "s"} every device has`;
+      return ["merge", "merge", text];
+    }
+    case "pull": return ["sent", "merge", `${peer} asked what it's missing: sent ${event.sent} change${event.sent === 1 ? "" : "s"}`];
+    case "local": return ["edit", "plain", `You ${event.text} here`];
+    case "peer": return ["device", "plain", `${peer}: ${event.text}`];
+    case "offline": case "online": return [event.kind, "behind", event.peer ? `${peer}: ${event.text}` : event.text];
+    case "refused": return ["refused", "cut", event.error];
+    case "error": return ["problem", "cut", event.peer ? `${peer}: ${event.text}` : event.text];
+    default: return [event.kind, "plain", event.text || ""];
+  }
+}
+
+async function refreshEvents() {
+  const data = await getJSON(`/api/events?after=${lastEvent}`);
+  const log = $("log");
+  for (const event of data.events) {
+    lastEvent = Math.max(lastEvent, event.n);
+    const [label, tone, text] = describe(event);
+    if (log.firstElementChild && log.firstElementChild.classList.contains("empty")) log.replaceChildren();
+    const li = document.createElement("li");
+    li.innerHTML = `<time>${new Date(event.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time><span class="kind ${tone}">${escapeText(label)}</span><span>${escapeText(text)}</span>`;
+    log.prepend(li);
+  }
+}
+
+async function refresh() {
+  try {
+    renderNode(await getJSON("/api/node"));
+    await refreshEvents();
+  } catch (error) {
+    $("verdict").textContent = "Can't reach meshlite on this device. Is `meshlite serve` running?";
+  }
+}
+
+$("offline").addEventListener("click", async () => {
+  await getJSON("/api/offline", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offline: !offline }) });
+  refresh();
+});
+$("sync-now").addEventListener("click", async () => {
+  await getJSON("/api/sync-now", { method: "POST", body: "{}" });
+  setTimeout(refresh, 300);
+});
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meshlite notes</title>
+<link rel="stylesheet" href="/base.css">
+<style>
+  /* Device strip: the one loud thing on the page. Each of your devices, and whether it has
+     the same notes as this one. */
+  .devices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .device { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: 999px; border: 1px solid var(--rule); background: var(--ground); font-size: 14px; white-space: nowrap; }
+  .device b { font-weight: 600; }
+  .device span { color: var(--muted); }
+  .device.self { background: var(--sheet); border-color: var(--ink); }
+  .device.same { border-color: color-mix(in srgb, var(--merge) 45%, var(--rule)); }
+  .device.away span, .device.syncing span { color: var(--ink); }
+  .device.looking { border-style: dashed; color: var(--muted); }
+
+  .notice { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: color-mix(in srgb, var(--behind) 14%, var(--sheet)); border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .notice p { flex: 1; }
+  .notice button { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; font-size: 14px; }
+
+  .notes { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 53px); }
+  @media (max-width: 760px) { .notes { grid-template-columns: minmax(0, 1fr); } .list { border-right: 0 !important; border-bottom: 1px solid var(--rule); max-height: 40vh; } }
+
+  .list { background: var(--sheet); border-right: 1px solid var(--rule); padding: 16px 0; overflow: auto; }
+  .list .new { margin: 0 16px 12px; }
+  .list ol { list-style: none; margin: 0; padding: 0; }
+  .list li button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid transparent; padding: 10px 16px 10px 13px; cursor: pointer; }
+  .list li button:hover { background: var(--ground); }
+  .list li button[aria-current="true"] { background: var(--ground); border-left-color: var(--ink); }
+  .list .title { display: block; font-family: var(--note); font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .title.untitled { color: var(--faint); font-weight: 400; }
+  .list .snippet { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .who { display: block; font-size: 12px; color: var(--faint); margin-top: 2px; }
+  .list .who.remote { color: var(--merge); }
+  .list .none { padding: 4px 16px; font-size: 14px; color: var(--muted); }
+
+  .editor { padding: 28px 40px 24px; display: flex; flex-direction: column; min-width: 0; }
+  @media (max-width: 760px) { .editor { padding: 20px 16px; } }
+  .sheet { display: flex; flex-direction: column; flex: 1; max-width: 68ch; width: 100%; }
+  .sheet input, .sheet textarea { border: 0; background: transparent; font-family: var(--note); padding: 0; resize: none; }
+  .sheet input:focus-visible, .sheet textarea:focus-visible { outline: none; }
+  .sheet input { font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; margin-bottom: 14px; }
+  .sheet textarea { flex: 1; min-height: 50vh; font-size: 18px; line-height: 1.65; }
+  .sheet input::placeholder, .sheet textarea::placeholder { color: var(--faint); }
+  .sheet footer { display: flex; align-items: center; gap: 12px; padding-top: 14px; margin-top: 10px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--muted); }
+  .sheet footer p { flex: 1; }
+  .gone { padding: 12px 14px; margin-bottom: 18px; border-radius: 8px; border: 1px solid var(--cut); background: color-mix(in srgb, var(--cut) 8%, var(--sheet)); font-size: 14px; display: flex; gap: 12px; align-items: center; }
+  .gone p { flex: 1; }
+  .empty { max-width: 46ch; margin-top: 12vh; }
+  .empty h2 { font-family: var(--note); font-size: 26px; font-weight: 600; margin-bottom: 10px; }
+  .empty p { color: var(--muted); }
+  .empty p + p { margin-top: 8px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>meshlite notes</h1>
+  <div class="devices" id="devices" aria-live="polite" aria-label="Your devices"></div>
+  <span class="spacer"></span>
+  <button class="btn" id="offline" type="button">Go offline</button>
+  <a href="/dashboard">Dashboard</a>
+</header>
+<div class="notice" id="notice" role="status" hidden>
+  <p id="notice-text"></p>
+  <button type="button" id="notice-close">Dismiss</button>
+</div>
+
+<main class="notes">
+  <nav class="list" aria-label="Notes">
+    <button class="btn primary new" id="new" type="button">New note</button>
+    <ol id="list"></ol>
+  </nav>
+
+  <section class="editor">
+    <div class="empty" id="empty">
+      <h2>Notes that live on your devices</h2>
+      <p>Write a note here and it appears on your other devices on the same Wi-Fi, with no account and no server.</p>
+      <p>Edit while offline: changes merge when the devices meet again.</p>
+    </div>
+    <div class="sheet" id="sheet" hidden>
+      <div class="gone" id="gone" hidden>
+        <p>This note was deleted on another device. Your text is still here until you leave it.</p>
+        <button class="btn" type="button" id="keep">Save as a new note</button>
+      </div>
+      <input id="title" placeholder="Title" aria-label="Title" autocomplete="off">
+      <textarea id="body" placeholder="Write here" aria-label="Note text"></textarea>
+      <footer>
+        <p id="state"></p>
+        <button class="btn danger" type="button" id="delete">Delete</button>
+      </footer>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const SAVE_DELAY_MS = 400;
+const TYPING_GUARD_MS = 2000;  // don't replace a field the person typed in this recently
+
+const state = {
+  notes: [],
+  digest: null,
+  currentId: null,
+  gone: false,
+  typedAt: { title: 0, body: 0 },
+  unsaved: {},        // field -> value not yet sent
+  saving: false,
+  saveTimer: null,
+  lastEvent: 0,
+  offline: false,
+  peers: [],
+  name: "",
+};
+
+const $ = (id) => document.getElementById(id);
+
+async function api(method, path, body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.body = JSON.stringify(body);
+    options.headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(path, options);
+  let data = {};
+  try { data = await response.json(); } catch (error) { data = {}; }
+  return { status: response.status, data };
+}
+
+function ago(ms) {
+  if (!ms) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds} s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+function changedLine(note) {
+  if (!note.changed_at) return "";
+  const where = note.changed_here ? "here" : `on ${note.changed_by_name}`;
+  return `Changed ${where}, ${ago(note.changed_at)}`;
+}
+
+function currentNote() {
+  return state.notes.find((note) => note.id === state.currentId) || null;
+}
+
+// ---- list -------------------------------------------------------------------------------
+
+function renderList() {
+  const list = $("list");
+  list.replaceChildren();
+  if (state.notes.length === 0) {
+    const item = document.createElement("li");
+    item.className = "none";
+    item.textContent = "No notes yet.";
+    list.append(item);
+  }
+  for (const note of state.notes) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-current", note.id === state.currentId ? "true" : "false");
+    const title = document.createElement("span");
+    title.className = note.title ? "title" : "title untitled";
+    title.textContent = note.title || "Untitled";
+    const snippet = document.createElement("span");
+    snippet.className = "snippet";
+    snippet.textContent = note.body.split("\n")[0] || " ";
+    const who = document.createElement("span");
+    who.className = note.changed_here ? "who" : "who remote";
+    who.textContent = changedLine(note);
+    button.append(title, snippet, who);
+    button.addEventListener("click", () => openNote(note.id));
+    item.append(button);
+    list.append(item);
+  }
+}
+
+// ---- editor -----------------------------------------------------------------------------
+
+function openNote(id) {
+  flushSave();
+  state.currentId = id;
+  state.gone = false;
+  state.unsaved = {};
+  const note = currentNote();
+  $("empty").hidden = true;
+  $("sheet").hidden = false;
+  $("gone").hidden = true;
+  $("title").readOnly = false;
+  $("body").readOnly = false;
+  $("title").value = note ? note.title : "";
+  $("body").value = note ? note.body : "";
+  disarmDelete();
+  renderState();
+  renderList();
+}
+
+function closeEditor() {
+  state.currentId = null;
+  $("sheet").hidden = true;
+  $("empty").hidden = false;
+  renderList();
+}
+
+function renderState() {
+  const note = currentNote();
+  let text = "";
+  if (state.gone) text = "Deleted on another device";
+  else if (state.saving || Object.keys(state.unsaved).length) text = "Saving…";
+  else if (note) text = changedLine(note);
+  if (state.offline && !state.gone) text += text ? ". Offline: will sync when back online" : "Offline";
+  $("state").textContent = text;
+}
+
+// Apply what the server has, without overwriting what the person is typing.
+function updateEditor() {
+  if (state.currentId === null) return;
+  const note = currentNote();
+  if (!note) {
+    if (!state.gone && !(state.currentId in pendingCreates)) {
+      state.gone = true;
+      $("gone").hidden = false;
+      $("title").readOnly = true;
+      $("body").readOnly = true;
+      disarmDelete();
+    }
+    renderState();
+    return;
+  }
+  for (const field of ["title", "body"]) {
+    const element = $(field);
+    const typing = document.activeElement === element && Date.now() - state.typedAt[field] < TYPING_GUARD_MS;
+    if (!typing && !(field in state.unsaved) && element.value !== note[field]) {
+      element.value = note[field];
+    }
+  }
+  renderState();
+}
+
+const pendingCreates = {};
+
+function onInput(field) {
+  if (state.gone || state.currentId === null) return;
+  state.typedAt[field] = Date.now();
+  state.unsaved[field] = $(field).value;
+  renderState();
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(flushSave, SAVE_DELAY_MS);
+}
+
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  const id = state.currentId;
+  const fields = state.unsaved;
+  if (id === null || Object.keys(fields).length === 0) return;
+  state.unsaved = {};
+  state.saving = true;
+  renderState();
+  const { status } = await api("POST", `/api/notes/${encodeURIComponent(id)}`, fields);
+  state.saving = false;
+  if (status === 404 && id === state.currentId) {
+    state.gone = true;
+    $("gone").hidden = false;
+    disarmDelete();
+  }
+  await refreshNotes(true);
+}
+
+async function newNote() {
+  flushSave();
+  const { data } = await api("POST", "/api/notes", { title: "", body: "" });
+  if (!data.id) return;
+  pendingCreates[data.id] = true;
+  await refreshNotes(true);
+  delete pendingCreates[data.id];
+  openNote(data.id);
+  $("title").focus();
+}
+
+async function keepCopy() {
+  const { data } = await api("POST", "/api/notes", { title: $("title").value, body: $("body").value });
+  await refreshNotes(true);
+  if (data.id) openNote(data.id);
+}
+
+let deleteTimer = null;
+function disarmDelete() {
+  clearTimeout(deleteTimer);
+  $("delete").classList.remove("armed");
+  $("delete").textContent = state.gone ? "Close" : "Delete";
+}
+
+async function onDelete() {
+  if (state.gone) { closeEditor(); return; }
+  const button = $("delete");
+  if (!button.classList.contains("armed")) {
+    // Ask twice instead of a browser dialog: a second click within 3 s deletes.
+    button.classList.add("armed");
+    button.textContent = "Delete on every device";
+    deleteTimer = setTimeout(disarmDelete, 3000);
+    return;
+  }
+  const id = state.currentId;
+  disarmDelete();
+  state.unsaved = {};
+  await api("DELETE", `/api/notes/${encodeURIComponent(id)}`);
+  closeEditor();
+  await refreshNotes(true);
+}
+
+// ---- polling ----------------------------------------------------------------------------
+
+async function refreshNotes(force) {
+  try {
+    const { data } = await api("GET", "/api/notes");
+    if (!force && data.digest === state.digest) {
+      renderState();
+      return;
+    }
+    state.digest = data.digest;
+    state.notes = data.notes || [];
+    renderList();
+    updateEditor();
+  } catch (error) {
+    $("state").textContent = "Can't reach meshlite on this device. Is `meshlite serve` running?";
+  }
+}
+
+function renderDevices() {
+  const strip = $("devices");
+  strip.replaceChildren();
+  const self = document.createElement("span");
+  self.className = state.offline ? "device self away" : "device self";
+  self.innerHTML = '<i class="dot"></i><b></b><span></span>';
+  self.querySelector("b").textContent = state.name || "This device";
+  self.querySelector("span").textContent = state.offline ? "offline" : "this device";
+  if (!state.offline) self.querySelector(".dot").classList.add("same");
+  strip.append(self);
+
+  if (state.peers.length === 0 && !state.offline) {
+    const looking = document.createElement("span");
+    looking.className = "device looking";
+    looking.textContent = "Looking for your other devices on this Wi-Fi…";
+    strip.append(looking);
+  }
+  for (const peer of state.peers) {
+    let kind = "syncing";
+    let text = "syncing";
+    if (state.offline) { kind = "away"; text = "not syncing"; }
+    else if (peer.state === "offline") { kind = "away"; text = "offline"; }
+    else if (peer.state === "unreachable") { kind = "away"; text = "can't reach"; }
+    else if (peer.state === "refused") { kind = "away"; text = "refused"; }
+    else if (peer.same_data) { kind = "same"; text = "same notes"; }
+    const chip = document.createElement("span");
+    chip.className = `device ${kind}`;
+    chip.title = peer.last_error || `${peer.address}, found by ${peer.source}`;
+    chip.innerHTML = '<i class="dot"></i><b></b><span></span>';
+    chip.querySelector("b").textContent = peer.name;
+    chip.querySelector("span").textContent = text;
+    strip.append(chip);
+  }
+}
+
+async function refreshNode() {
+  try {
+    const { data } = await api("GET", "/api/node");
+    state.offline = data.offline;
+    state.peers = data.peers || [];
+    state.name = data.name;
+    $("offline").textContent = state.offline ? "Go online" : "Go offline";
+    $("offline").classList.toggle("offline", state.offline);
+    renderDevices();
+    renderState();
+  } catch (error) { /* refreshNotes reports it */ }
+}
+
+async function pollEvents() {
+  try {
+    const { data } = await api("GET", `/api/events?after=${state.lastEvent}`);
+    let dropped = 0;
+    let removedOwn = 0;
+    for (const event of data.events || []) {
+      state.lastEvent = Math.max(state.lastEvent, event.n);
+      dropped += event.dropped || 0;
+      removedOwn += event.removed_own || 0;
+    }
+    // Both sides of the same conflict: here, a note we changed was deleted elsewhere;
+    // or another device's edit reached us for a note deleted here.
+    let text = "";
+    if (removedOwn > 0) {
+      text = removedOwn === 1
+        ? "A note you changed here was deleted on another device."
+        : `${removedOwn} notes you changed here were deleted on another device.`;
+    } else if (dropped > 0) {
+      text = dropped === 1
+        ? "Another device's edit to a note deleted here was dropped."
+        : `${dropped} edits from other devices to notes deleted here were dropped.`;
+    }
+    if (text) {
+      $("notice-text").textContent = `${text} A delete wins over an edit made without knowing about it.`;
+      $("notice").hidden = false;
+    }
+  } catch (error) { /* ignore */ }
+}
+
+async function toggleOffline() {
+  await api("POST", "/api/offline", { offline: !state.offline });
+  await refreshNode();
+}
+
+$("title").addEventListener("input", () => onInput("title"));
+$("body").addEventListener("input", () => onInput("body"));
+$("new").addEventListener("click", newNote);
+$("delete").addEventListener("click", onDelete);
+$("keep").addEventListener("click", keepCopy);
+$("offline").addEventListener("click", toggleOffline);
+$("notice-close").addEventListener("click", () => { $("notice").hidden = true; });
+window.addEventListener("beforeunload", flushSave);
+
+async function start() {
+  // Events from before this page opened aren't news.
+  const { data } = await api("GET", "/api/events?after=0");
+  for (const event of data.events || []) state.lastEvent = Math.max(state.lastEvent, event.n);
+  await Promise.all([refreshNotes(true), refreshNode()]);
+  setInterval(refreshNotes, 1000);
+  setInterval(refreshNode, 2000);
+  setInterval(pollEvents, 2000);
+  setInterval(renderList, 15000);  // keep "x min ago" current
+}
+start();
+</script>
+</body>
+</html>

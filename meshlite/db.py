@@ -130,6 +130,7 @@ class ReceiveResult(NamedTuple):
     dropped_for_deleted: int  # edits to rows that are deleted here (lost to "delete wins")
     stale: bool  # the whole batch was ignored: it is older than news we already have
     cleaned: int  # tombstones removed after this batch
+    removed_own: int = 0  # rows this device had changed that a received tombstone removed
 
 
 class TrackedTable(NamedTuple):
@@ -204,6 +205,7 @@ class MeshDB:
         self._last_hlc = None  # the clock while a write block runs
         self._own_hlc = None  # our newest tick in the current write block
         self._tick_error = None
+        self._removed_own = 0
         self.conn.create_function("meshlite_tick", 0, self._tick)
         self.conn.create_function("meshlite_applying", 0, self._applying_flag)
 
@@ -423,6 +425,24 @@ class MeshDB:
             content.append((name, self.rows(name)))
         return hashlib.sha256(repr(content).encode("utf-8")).hexdigest()
 
+    def row_versions(self, table):
+        """Row key -> the newest timestamp among its cells (who changed it last, and when)."""
+        self._tracked_table(table)
+        rows = self.conn.execute(
+            "SELECT pk, max(hlc) FROM meshlite_log WHERE tbl = ? AND col != ? GROUP BY pk",
+            (table, DELETED),
+        ).fetchall()
+        return dict(rows)
+
+    def setting(self, key, default=None):
+        """A value kept on this device only (never synced), e.g. its display name."""
+        value = self._read_meta(f"setting:{key}")
+        return default if value is None else value
+
+    def set_setting(self, key, value):
+        with self.write():
+            self._write_meta(f"setting:{key}", str(value))
+
     def tombstone_count(self):
         return self.conn.execute(
             "SELECT count(*) FROM meshlite_log WHERE col = ?", (DELETED,)
@@ -547,6 +567,7 @@ class MeshDB:
                 # cleaned up, so merging it could bring them back.
                 return ReceiveResult(0, 0, True, 0)
             our_seen = self.seen()
+            self._removed_own = 0
             self._applying = True
             try:
                 for change in message.changes:
@@ -569,7 +590,7 @@ class MeshDB:
                 self._raise_seen(message.seen)
             self._learn(message)
             cleaned = self._collect_garbage()
-        return ReceiveResult(new_count, dropped_count, False, cleaned)
+        return ReceiveResult(new_count, dropped_count, False, cleaned, self._removed_own)
 
     def forget(self, site):
         """Remove a device that will never come back, so it stops holding back tombstone
@@ -811,6 +832,14 @@ class MeshDB:
             )
             return NEW
 
+        # For the app: did this device change the row? Then its edit is lost to the delete.
+        own_entry = conn.execute(
+            "SELECT 1 FROM meshlite_log WHERE tbl = ? AND pk = ? AND col != ? "
+            "AND substr(hlc, -16) = ?",
+            (change.tbl, change.pk, DELETED, self.site_id),
+        ).fetchone()
+        if own_entry is not None:
+            self._removed_own += 1
         conn.execute(
             "INSERT INTO meshlite_log(tbl, pk, col, val, hlc) VALUES (?, ?, ?, NULL, ?)",
             (change.tbl, change.pk, DELETED, change.hlc),

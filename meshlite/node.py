@@ -48,12 +48,14 @@ class Events:
 class Peer:
     """Another device and how to reach it."""
 
-    def __init__(self, site, addresses, source):
+    def __init__(self, site, addresses, source, name=""):
         self.site = site
+        self.name = name  # its display name, once it tells us
+        self.last_digest = ""  # its digest right after our last sync with it
         self.addresses = list(addresses)  # "ip:port", in the order to try them
         self.source = source  # "mdns", "manual" or "incoming"
         self.working_address = None  # the address that answered with the right site id
-        self.state = "new"  # new, ok, unreachable, refused
+        self.state = "new"  # new, ok, offline, unreachable, refused
         self.last_error = ""
         self.last_sync = None  # time.time() of the last successful sync
         self.last_result = None
@@ -68,6 +70,7 @@ class Peer:
     def as_dict(self):
         return {
             "site": self.site,
+            "name": self.name or self.site[:6],
             "address": self.working_address or (self.addresses[0] if self.addresses else ""),
             "source": self.source,
             "state": self.state,
@@ -80,13 +83,16 @@ class Peer:
 class Discovery:
     """Advertise this device with mDNS and report the others it finds."""
 
-    def __init__(self, site, port, on_found, on_lost):
+    def __init__(self, site, port, on_found, on_lost, name="", advertise=True):
         self.site = site
         self.port = port
+        self.name = name
+        self.advertise = advertise  # False: only look for others (the CLI's `peers`)
         self.on_found = on_found
         self.on_lost = on_lost
         self.zeroconf = None
         self.info = None
+        self.browser = None
         self.names = {}  # mDNS service name -> site
 
     def start(self):
@@ -96,15 +102,16 @@ class Discovery:
         self.IPVersion = IPVersion
         self.ServiceStateChange = ServiceStateChange
         self.zeroconf = Zeroconf(ip_version=IPVersion.V4Only)
-        self.info = ServiceInfo(
-            SERVICE_TYPE,
-            f"meshlite-{self.site}.{SERVICE_TYPE}",
-            addresses=[socket.inet_aton(ip) for ip in local_addresses()],
-            port=self.port,
-            properties={"site": self.site},
-            server=f"meshlite-{self.site}.local.",
-        )
-        self.zeroconf.register_service(self.info)
+        if self.advertise:
+            self.info = ServiceInfo(
+                SERVICE_TYPE,
+                f"meshlite-{self.site}.{SERVICE_TYPE}",
+                addresses=[socket.inet_aton(ip) for ip in local_addresses()],
+                port=self.port,
+                properties={"site": self.site, "name": self.name[:60]},
+                server=f"meshlite-{self.site}.local.",
+            )
+            self.zeroconf.register_service(self.info)
         self.browser = ServiceBrowser(self.zeroconf, SERVICE_TYPE, handlers=[self._changed])
 
     def _changed(self, zeroconf, service_type, name, state_change):
@@ -125,15 +132,40 @@ class Discovery:
         addresses = []
         for ip in info.parsed_addresses(self.IPVersion.V4Only):
             addresses.append(f"{ip}:{info.port}")
+        display_name = (info.properties.get(b"name") or b"").decode("utf-8", "replace")
         self.names[name] = site
-        self.on_found(site, addresses)
+        self.on_found(site, addresses, display_name)
 
     def stop(self):
         if self.zeroconf is not None:
             try:
-                self.zeroconf.unregister_service(self.info)
+                if self.info is not None:
+                    self.zeroconf.unregister_service(self.info)
             finally:
                 self.zeroconf.close()
+
+
+def default_device_name():
+    name = socket.gethostname()
+    if name.endswith(".local"):
+        name = name[: -len(".local")]
+    return name or "this device"
+
+
+def browse(seconds=3.0):
+    """Look for devices on the local network for a few seconds: [(site, name, addresses)]."""
+    found = {}
+
+    def on_found(site, addresses, name=""):
+        found[site] = (site, name, addresses)
+
+    discovery = Discovery("0" * 16, 0, on_found, lambda site: None, advertise=False)
+    discovery.start()
+    try:
+        time.sleep(seconds)
+    finally:
+        discovery.stop()
+    return list(found.values())
 
 
 def local_addresses():
@@ -162,7 +194,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/sync/hello":
             db = self.node.open_db()
             try:
-                self.send_json(200, {"site": db.site_id, "digest": db.digest()})
+                self.send_json(200, {"site": db.site_id, "digest": db.digest(),
+                                     "name": self.node.name})
             finally:
                 db.close()
         elif self.path == "/api/node":
@@ -211,7 +244,13 @@ class Handler(BaseHTTPRequestHandler):
             db.close()
         if event is not None:
             kind = event.pop("kind")
-            self.node.events.add(kind, **event)
+            # Syncs with nothing new happen every few seconds: only log the ones that did something.
+            interesting = (kind == "refused"
+                           or (kind == "pull" and event.get("sent"))
+                           or (kind == "push" and (event.get("received") or event.get("stale")
+                                                   or event.get("cleaned"))))
+            if interesting:
+                self.node.events.add(kind, **event)
             peer_site = event.get("peer")
             reply_port = self.headers.get(PORT_HEADER)
             if peer_site and reply_port and reply_port.isdigit():
@@ -280,6 +319,7 @@ class Node:
         self.discovery = None
         db = MeshDB(db_path)
         self.site_id = db.site_id
+        self.name = db.setting("name", default_device_name())
         db.close()
         # Each request gets its own MeshDB: SQLite connections can't be shared across
         # threads, and the file's write lock keeps concurrent requests in order.
@@ -296,7 +336,8 @@ class Node:
     def start(self, sync_loop=True):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         if self.discover:
-            self.discovery = Discovery(self.site_id, self.port, self.note_discovered, self.note_lost)
+            self.discovery = Discovery(self.site_id, self.port, self.note_discovered, self.note_lost,
+                                       name=self.name)
             try:
                 self.discovery.start()
                 self.events.add("discovery", text="looking for devices on the local network (mDNS)")
@@ -335,14 +376,15 @@ class Node:
 
     # --- peers ------------------------------------------------------------------------
 
-    def note_discovered(self, site, addresses):
+    def note_discovered(self, site, addresses, name=""):
         with self.lock:
             peer = self.peers.get(site)
             if peer is None:
-                self.peers[site] = Peer(site, addresses, "mdns")
+                self.peers[site] = Peer(site, addresses, "mdns", name)
                 is_new = True
             else:
                 peer.add_addresses(addresses)
+                peer.name = name or peer.name
                 is_new = False
         if is_new:
             self.events.add("peer", peer=site, text=f"found by mDNS at {', '.join(addresses)}")
@@ -380,7 +422,7 @@ class Node:
             with self.lock:
                 peer = self.peers.get(site)
                 if peer is None:
-                    peer = Peer(site, [address], "manual")
+                    peer = Peer(site, [address], "manual", str(answer.get("name", "")))
                     self.peers[site] = peer
                 else:
                     peer.addresses.insert(0, address)
@@ -419,8 +461,10 @@ class Node:
             if address != peer.working_address:
                 # Check that this address is really that device (127.0.0.1 might be us).
                 try:
-                    if hello(address, timeout=2).get("site") != peer.site:
+                    answer = hello(address, timeout=2)
+                    if answer.get("site") != peer.site:
                         continue
+                    peer.name = str(answer.get("name") or peer.name)
                 except SyncError as error:
                     last_error = str(error)
                     continue
@@ -430,6 +474,9 @@ class Node:
                 last_error = str(error)
                 if "could not reach" in last_error:
                     continue  # try the next address
+                if "is offline" in last_error:
+                    self.sync_failed(peer, "offline", "offline switch on")
+                    return
                 self.sync_failed(peer, "refused", last_error)
                 return
             peer.working_address = address
@@ -439,10 +486,12 @@ class Node:
             peer.last_sync = time.time()
             peer.next_try = time.monotonic() + self.interval
             peer.last_result = result._asdict()
+            peer.last_digest = result.peer_digest
             if result.changes_sent or result.changes_received or result.dropped_for_deleted:
                 self.events.add(
                     "sync", peer=peer.site, got=result.pulled_new, sent=result.pushed_new,
-                    dropped=result.dropped_for_deleted, ms=round(result.elapsed_ms, 1),
+                    dropped=result.dropped_for_deleted, removed_own=result.removed_own,
+                    ms=round(result.elapsed_ms, 1),
                     bytes=result.bytes_sent + result.bytes_received,
                 )
             return
@@ -455,7 +504,8 @@ class Node:
         peer.failures += 1
         peer.next_try = time.monotonic() + min(MAX_BACKOFF_S, 2 ** peer.failures)
         if was != state:
-            self.events.add("error", peer=peer.site, text=error)
+            kind = "offline" if state == "offline" else "error"
+            self.events.add(kind, peer=peer.site, text=error)
 
     # --- status for the dashboard and CLI ---------------------------------------------
 
@@ -465,12 +515,14 @@ class Node:
             tables = {}
             for table in db.tables:
                 tables[table] = len(db.rows(table))
+            digest = db.digest()
             info = {
                 "site": db.site_id,
+                "name": self.name,
                 "port": self.port,
                 "offline": self.offline,
                 "discovery": self.discovery is not None,
-                "digest": db.digest(),
+                "digest": digest,
                 "tables": tables,
                 "log_entries": len(db.changes()),
                 "tombstones": db.tombstone_count(),
@@ -480,5 +532,19 @@ class Node:
         finally:
             db.close()
         with self.lock:
-            info["peers"] = [peer.as_dict() for peer in self.peers.values()]
+            peers = []
+            for peer in self.peers.values():
+                entry = peer.as_dict()
+                entry["same_data"] = bool(peer.last_digest) and peer.last_digest == digest
+                peers.append(entry)
+        info["peers"] = sorted(peers, key=lambda entry: entry["name"].lower())
         return info
+
+    def device_names(self):
+        """site -> display name, for every device we have a name for."""
+        names = {self.site_id: self.name}
+        with self.lock:
+            for peer in self.peers.values():
+                if peer.name:
+                    names[peer.site] = peer.name
+        return names
