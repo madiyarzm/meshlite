@@ -86,9 +86,9 @@
 
   <section class="editor">
     <div class="empty" id="empty">
-      <h2>Notes that live on your devices</h2>
-      <p>Write a note here and it appears on your other devices on the same Wi-Fi, with no account and no server.</p>
-      <p>Edit while offline: changes merge when the devices meet again.</p>
+      <h2>No note selected</h2>
+      <p>Select a note or create one. Notes sync to your other devices on the same network, without an account or a server.</p>
+      <p>Edits made offline are merged when the devices reconnect.</p>
     </div>
     <div class="sheet" id="sheet" hidden>
       <div class="gone" id="gone" hidden>
@@ -386,7 +386,7 @@ function renderDevices() {
   if (state.peers.length === 0 && !state.offline) {
     const looking = document.createElement("span");
     looking.className = "device looking";
-    looking.textContent = "Looking for your other devices on this Wi-Fi…";
+    looking.textContent = "Searching for devices on this network";
     strip.append(looking);
   }
   for (const peer of state.peers) {

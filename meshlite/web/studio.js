@@ -728,8 +728,8 @@ function SimulatorView(page) {
     checks.replaceChildren();
     if (index < 0) {
       stepNo.textContent = `${info.steps.length} steps`;
-      stepTitle.textContent = "Ready when you are";
-      stepText.textContent = "Press Next step (or Space) to go one step at a time while you explain, or Play to run them all with a pause after each.";
+      stepTitle.textContent = "Scenario not started";
+      stepText.textContent = "Start runs the first step. Next step (or Space) runs one step at a time; Play runs all steps in sequence.";
       return;
     }
     const step = info.steps[index];

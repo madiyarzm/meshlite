@@ -155,40 +155,40 @@ class Scenario:
         for device in devices:
             self.sites[call(device, "GET", "/sync/hello")["site"]] = device.letter
         self.steps = [
-            ("Three devices, one notebook",
-             "Three laptops each keep a full copy of the notes in SQLite. There is no server: "
-             "they find each other on the network and sync directly.",
+            ("Initial sync",
+             "Laptop A creates two notes. Each laptop keeps a full copy of the database in "
+             "SQLite, and the changes are sent directly to B and C. No server is involved.",
              self.step_start),
-            ("An edit reaches every device",
-             "Laptop B adds bread to the shopping list. The change goes straight to A and C.",
+            ("Edit propagation",
+             "Laptop B adds a line to the shopping list. Only the changed field is sent to A and C.",
              self.step_edit),
             ("Laptop C goes offline",
-             "C loses the network, as if its Wi-Fi were off. It keeps working: its notes are "
-             "still there, and it can still edit them.",
+             "Laptop C is disconnected from the network. Its local database remains readable "
+             "and writable.",
              self.step_offline),
-            ("Both sides edit the same note",
-             "While apart, A renames the trip and C adds a line to it. Their copies now differ: "
-             "C's color in the diagram changes.",
+            ("Concurrent edits while offline",
+             "While disconnected, A changes the title of a note and C changes its text. The two "
+             "copies now differ.",
              self.step_diverge),
-            ("C reconnects: both edits survive",
-             "Every field of a note merges on its own. The new title came from A and the new "
-             "line from C, so the merged note has both, on every device.",
+            ("Reconnect and merge",
+             "Laptop C reconnects. Each field is merged separately, so the note keeps A's title "
+             "and C's text on every device.",
              self.step_reconnect),
-            ("Same field, two edits: the later one wins",
-             "A and B both rename the shopping list while apart. Every device picks the same "
-             "winner, the later edit, using a clock that never runs backwards.",
+            ("Conflicting edits to one field",
+             "A and B change the same title while disconnected. Every device keeps the later "
+             "edit, ordered by a hybrid logical clock.",
              self.step_same_field),
-            ("A delete beats an edit made without knowing about it",
-             "C goes offline and edits the shopping list while A deletes it. When C returns, "
-             "the note stays deleted everywhere, and C says that its edit was lost.",
+            ("Delete versus concurrent edit",
+             "A deletes a note while C, offline, edits it. After reconnecting the note remains "
+             "deleted on every device, and C reports that its edit was discarded.",
              self.step_delete),
-            ("A device away for a long time catches up",
-             "B is away while A and C write five new notes. When B returns it gets exactly the "
-             "changes it is missing, and nothing it already had.",
+            ("Catch-up after a long disconnection",
+             "B is offline while A and C create five notes. On reconnecting, B receives exactly "
+             "the ten changes it is missing.",
              self.step_catch_up),
-            ("Final checks",
-             "Every device's database file is checked: same data, table and change log agree, "
-             "and the deleted note's marker was cleaned up once every device had it.",
+            ("Final verification",
+             "Each database file is checked: identical data on all devices, tables consistent "
+             "with the change log, and the delete marker removed once every device had it.",
              self.step_final),
         ]
 
