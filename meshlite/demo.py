@@ -30,6 +30,13 @@ from typing import NamedTuple
 from .db import MeshDB, init_notes
 
 WEB_DIR = Path(__file__).parent / "web"
+# The simulator is a section of Studio: the demo server serves Studio itself.
+STUDIO_FILES = {
+    "/": ("studio.html", "text/html; charset=utf-8"),
+    "/studio": ("studio.html", "text/html; charset=utf-8"),
+    "/studio.css": ("studio.css", "text/css; charset=utf-8"),
+    "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
+}
 LETTERS = ["A", "B", "C"]
 CONVERGE_TIMEOUT_S = 20
 
@@ -142,6 +149,7 @@ class Scenario:
         self.devices = {device.letter: device for device in devices}
         self.ids = {}
         self.next_step = 0  # so a reloaded page continues where the devices are
+        self.results = []
         self.event_marks = {}
         self.sites = {}
         for device in devices:
@@ -443,11 +451,15 @@ class Scenario:
         for letter, key in to_open.items():
             if key in self.ids:
                 opened[letter] = self.ids[key]
-        return {
+        result = {
             "checks": [check._asdict() for check in checks],
             "open": opened,
             "ms": round((time.perf_counter() - started) * 1000),
         }
+        while len(self.results) <= index:
+            self.results.append(None)
+        self.results[index] = result
+        return result
 
 
 # ------------------------------------------------------------------------------------
@@ -464,18 +476,55 @@ class DemoServer:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path == "/":
-                    self.send(200, (WEB_DIR / "demo.html").read_bytes(), "text/html; charset=utf-8")
-                elif self.path == "/base.css":
-                    self.send(200, (WEB_DIR / "base.css").read_bytes(), "text/css; charset=utf-8")
-                elif self.path == "/demo/info":
+                path = self.path.split("?", 1)[0]  # pages ignore query strings
+                if path.startswith("/device/"):
+                    self.proxy("GET")  # keeps the query: the device needs it
+                elif path in STUDIO_FILES:
+                    name, content_type = STUDIO_FILES[path]
+                    self.send(200, (WEB_DIR / name).read_bytes(), content_type)
+                elif path == "/demo/info":
                     self.send_json(demo.info())
-                elif self.path == "/demo/status":
+                elif path == "/demo/status":
                     self.send_json(demo.status())
                 else:
                     self.send_json({"error": "no such path"}, 404)
 
+            def do_DELETE(self):
+                if self.path.startswith("/device/"):
+                    self.proxy("DELETE")
+                else:
+                    self.send_json({"error": "no such path"}, 404)
+
+            def proxy(self, method):
+                """/device/<letter>/<path> -> that device's own server, so Studio can inspect
+                any of the three from this one page."""
+                parts = self.path.split("/", 3)
+                device = None
+                for candidate in demo.devices.devices:
+                    if len(parts) > 2 and candidate.letter == parts[2]:
+                        device = candidate
+                if device is None:
+                    self.send_json({"error": "no such device"}, 404)
+                    return
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else None
+                if method == "POST" and body is None:
+                    body = b""
+                target = "/" + (parts[3] if len(parts) > 3 else "")
+                request = urllib.request.Request(device.url + target, data=body, method=method)
+                request.add_header("Content-Type", "application/json")
+                try:
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.send(response.status, response.read(), "application/json")
+                except urllib.error.HTTPError as error:
+                    self.send(error.code, error.read(), "application/json")
+                except OSError as error:
+                    self.send_json({"error": f"{device.name} isn't answering: {error}"}, 502)
+
             def do_POST(self):
+                if self.path.startswith("/device/"):
+                    self.proxy("POST")
+                    return
                 length = int(self.headers.get("Content-Length") or 0)
                 self.rfile.read(length)
                 if self.path.startswith("/demo/step/"):
@@ -525,7 +574,8 @@ class DemoServer:
         steps = []
         for title, text, _ in self.scenario.steps:
             steps.append({"title": title, "text": text})
-        return {"devices": devices, "steps": steps, "next_step": self.scenario.next_step}
+        return {"devices": devices, "steps": steps, "next_step": self.scenario.next_step,
+                "results": self.scenario.results, "sites": self.scenario.sites}
 
     def status(self):
         result = []
@@ -589,11 +639,11 @@ def main(headless=False, port=8480, open_browser=True):
     signal.signal(signal.SIGTERM, stop_on_sigterm)
     if headless:
         return run_headless()
-    print("starting three devices (Laptop A, B and C)…")
+    print("starting three devices (Laptop A, B and C)…", flush=True)
     demo = DemoServer(free_port(port))
-    url = f"http://127.0.0.1:{demo.port}/"
-    print(f"demo page: {url}")
-    print("Space or the Next button runs the next step; Play runs them all. Ctrl+C stops.")
+    url = f"http://127.0.0.1:{demo.port}/#simulator"
+    print(f"Studio with the simulator: {url}")
+    print("Space or Next step runs the next step; Play runs them all. Ctrl+C stops.", flush=True)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
     try:

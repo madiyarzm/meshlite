@@ -4,7 +4,7 @@ It uses only what any app developer would: db.write(), db.new_id(), db.rows() an
 db.row_versions(). The node (node.py) does the syncing.
 
     GET    /                  the notes app
-    GET    /dashboard         devices, changes flowing, merges
+    GET    /studio            meshlite Studio: data, sync, change log (studio.py has its API)
     GET    /api/notes         every note, with which device changed it last
     POST   /api/notes         {title, body} -> {id}
     POST   /api/notes/ID      {title?, body?}
@@ -15,13 +15,15 @@ from pathlib import Path
 
 from .db import MeshDB, init_notes
 from .hlc import parse_hlc
+from . import studio
 from .node import Handler, Node
 
 WEB_DIR = Path(__file__).parent / "web"
 PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
-    "/dashboard": ("dashboard.html", "text/html; charset=utf-8"),
-    "/base.css": ("base.css", "text/css; charset=utf-8"),
+    "/studio": ("studio.html", "text/html; charset=utf-8"),
+    "/studio.css": ("studio.css", "text/css; charset=utf-8"),
+    "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
 }
 MAX_TEXT = 200_000  # characters per title or body
 
@@ -32,6 +34,15 @@ class AppHandler(Handler):
         if method == "GET" and path in PAGES:
             name, content_type = PAGES[path]
             self.send_body(200, (WEB_DIR / name).read_bytes(), content_type)
+            return True
+        if method == "GET" and path == "/dashboard":
+            # The dashboard became Studio's Sync view.
+            self.send_response(302)
+            self.send_header("Location", "/studio#sync")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        if studio.handle(self, method):
             return True
         if path == "/api/notes":
             if method == "GET":

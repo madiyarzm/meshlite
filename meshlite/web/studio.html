@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meshlite Studio</title>
+<link rel="stylesheet" href="/studio.css">
+<style>
+  /* Simulator layout */
+  .sim-top { display: grid; grid-template-columns: 270px minmax(0, 1fr) 360px; gap: 16px; }
+  @media (max-width: 1280px) { .sim-top { grid-template-columns: 240px minmax(0, 1fr); } .sim-top .step-card { grid-column: 1 / -1; } }
+  @media (max-width: 900px) { .sim-top { grid-template-columns: minmax(0, 1fr); } }
+  .stepper { list-style: none; margin: 0; padding: 8px; display: grid; gap: 2px; }
+  .stepper li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: center; padding: 7px 8px; border-radius: 7px; color: var(--text-3); font-size: 13px; }
+  .stepper li .num { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: 11px; font-weight: 600; }
+  .stepper li.done { color: var(--text-2); }
+  .stepper li.done .num { background: var(--ok-soft); border-color: rgba(62, 207, 142, .4); color: var(--ok); }
+  .stepper li.failed .num { background: var(--bad-soft); border-color: rgba(242, 109, 109, .4); color: var(--bad); }
+  .stepper li.current { background: var(--accent-soft); color: var(--text); }
+  .stepper li.current .num { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .stage { position: relative; overflow: hidden; }
+  .stage .topology { height: 262px; margin-top: 2px; }
+  .stage::before { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 70% at 50% 45%, rgba(77, 141, 255, .10), transparent 70%); pointer-events: none; }
+  .stage .legend { display: flex; gap: 14px; flex-wrap: wrap; padding: 0 16px 12px; font-size: 12px; color: var(--text-3); }
+  .stage .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .stage .legend i { width: 16px; height: 2px; background: rgba(62, 207, 142, .7); }
+  .stage .legend i.down { background: none; border-top: 2px dashed rgba(242, 109, 109, .7); height: 0; }
+  .step-card .step-no { font-size: 12px; color: var(--text-3); }
+  .step-card h2 { font-size: 19px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.25; margin: 4px 0 8px; }
+  .step-card p.text { color: var(--text-2); font-size: 13.5px; }
+  .checks { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 7px; }
+  .checks li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; font-size: 13px; animation: rise .3s ease-out both; }
+  .checks li svg { width: 16px; height: 16px; margin-top: 1px; }
+  .checks li.ok svg { color: var(--ok); } .checks li.bad { color: var(--bad); } .checks li.bad svg { color: var(--bad); }
+  .checks li small { color: var(--text-3); margin-left: 6px; font-family: var(--mono); font-size: 11.5px; }
+  .checks li.running { color: var(--text-3); }
+  @keyframes rise { from { opacity: 0; transform: translateY(3px); } }
+  .devices-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+  @media (max-width: 1100px) { .devices-row { grid-template-columns: minmax(0, 1fr); } }
+  .pane { display: flex; flex-direction: column; min-height: 260px; transition: border-color .3s; }
+  .pane.offline { border-color: rgba(242, 109, 109, .45); }
+  .pane .panel-head b { font-size: 13.5px; }
+  .pane .data-tag { font-family: var(--mono); font-size: 11px; }
+  .pane .notes { padding: 10px; display: grid; gap: 8px; align-content: start; }
+  .note-card { padding: 11px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); }
+  .note-card .field { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; align-items: start; padding: 1px 0; }
+  .note-card .field .badge { margin-top: 1px; }
+  .note-card .field + .field { margin-top: 6px; }
+  .note-card .title { font-weight: 600; font-size: 14px; }
+  .note-card .body { color: var(--text-2); font-size: 13px; white-space: pre-line; }
+  .note-card .field.arrived { animation: arrived-field 2.6s ease-out; border-radius: 4px; }
+  @keyframes arrived-field { from { background: rgba(62, 207, 142, .2); box-shadow: 0 0 0 4px rgba(62, 207, 142, .2); } }
+  .pane .none { color: var(--text-3); font-size: 13px; padding: 8px 4px; }
+  .switcher { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); }
+  .switcher button { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
+  .switcher button.active { background: var(--raised); color: var(--text); }
+  .callout { padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-panel); color: var(--text-2); }
+  .callout code { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="6" cy="7" r="3" fill="#4d8dff"/><circle cx="18" cy="7" r="3" fill="#b08cff"/><circle cx="12" cy="18" r="3" fill="#36d3c3"/><path d="M8.6 8.4 10.8 15M15.4 8.4 13.2 15M9 7h6" stroke="#8db4ff" stroke-width="1.4" stroke-linecap="round"/></svg>
+      <b>meshlite</b><span>Studio</span>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <p class="side-section">Tables</p>
+    <div class="tables" id="table-list"></div>
+    <div class="spacer"></div>
+    <div class="device-card" id="device-card"></div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="spacer"></div>
+      <div id="top-actions" style="display:flex;gap:8px;align-items:center"></div>
+    </header>
+    <main class="page" id="page"></main>
+  </div>
+</div>
+<div class="tip" id="tip" hidden></div>
+<script src="/studio.js"></script>
+</body>
+</html>

@@ -80,10 +80,11 @@ def test_bad_requests_are_refused(tmp_path):
 def test_pages_are_served(tmp_path):
     node = start_app(tmp_path, "a")
     try:
-        for path, text in [("/", b"meshlite notes"), ("/dashboard", b"meshlite dashboard"),
-                           ("/base.css", b"--merge")]:
+        for path, text in [("/", b"meshlite notes"), ("/studio", b"meshlite Studio"),
+                           ("/studio.css", b"--accent"), ("/studio.js", b"SimulatorView")]:
             status, body = call(node, "GET", path)
             assert status == 200 and text in body
+        assert call(node, "GET", "/dashboard")[0] in (200, 302)  # old link: now Studio
         status, info = call_json(node, "GET", "/api/node")
         assert info["site"] == node.site_id and info["tables"] == {"notes": 0}
     finally:
@@ -112,7 +113,7 @@ def test_a_note_made_in_one_app_shows_up_in_the_other(tmp_path):
         call_json(node_b, "POST", "/api/offline", {"offline": False})
         assert wait_until(lambda: len(call_json(node_b, "GET", "/api/notes")[1]["notes"]) == 2, 10)
 
-        # A's dashboard data says B has the same data.
+        # A's Studio data says B has the same data.
         def same():
             peers = call_json(node_a, "GET", "/api/node")[1]["peers"]
             return peers and peers[0]["same_data"]
@@ -121,3 +122,36 @@ def test_a_note_made_in_one_app_shows_up_in_the_other(tmp_path):
     finally:
         node_a.stop()
         node_b.stop()
+
+
+def test_studio_api_browses_and_edits_any_table(tmp_path):
+    node = start_app(tmp_path, "a")
+    try:
+        _, tables = call_json(node, "GET", "/api/tables")
+        assert tables["tables"] == [{"name": "notes", "pk": "id", "columns": ["title", "body"], "rows": 0}]
+
+        status, created = call_json(node, "POST", "/api/tables/notes/rows", {"values": {"title": "From Studio"}})
+        assert status == 200
+        row_id = created["id"]
+        status, _ = call_json(node, "POST", f"/api/tables/notes/rows/{row_id}", {"values": {"body": "edited"}})
+        assert status == 200
+        _, rows = call_json(node, "GET", "/api/tables/notes/rows")
+        [row] = rows["rows"]
+        assert row["values"] == {"title": "From Studio", "body": "edited"}
+        assert row["changed"]["body"]["here"] and row["changed"]["body"]["by"] == node.site_id
+
+        # Unknown columns and tables are refused; values must be plain.
+        assert call(node, "POST", f"/api/tables/notes/rows/{row_id}", {"values": {"nope": 1}})[0] == 400
+        assert call(node, "POST", f"/api/tables/notes/rows/{row_id}", {"values": {"body": [1]}})[0] == 400
+        assert call(node, "GET", "/api/tables/secrets/rows")[0] == 404
+
+        _, log = call_json(node, "GET", "/api/changes")
+        assert {entry["column"] for entry in log["changes"]} == {"title", "body"}
+
+        assert call(node, "DELETE", f"/api/tables/notes/rows/{row_id}")[0] == 200
+        _, rows = call_json(node, "GET", "/api/tables/notes/rows")
+        assert rows["rows"] == [] and rows["deleted"][row_id]["here"]
+        _, log = call_json(node, "GET", "/api/changes")
+        assert log["changes"][0]["deleted"]
+    finally:
+        node.stop()

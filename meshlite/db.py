@@ -434,6 +434,22 @@ class MeshDB:
         ).fetchall()
         return dict(rows)
 
+    def table_info(self, table):
+        """The synced table's key column and other columns."""
+        definition = self._tracked_table(table)
+        return {"pk": definition.pk, "columns": list(definition.columns)}
+
+    def cell_versions(self, table):
+        """Row key -> {column -> timestamp of its newest change}. The timestamp's site id says
+        which device made that change."""
+        self._tracked_table(table)
+        versions = {}
+        for pk, column, hlc in self.conn.execute(
+            "SELECT pk, col, hlc FROM meshlite_log WHERE tbl = ? AND col != ?", (table, DELETED)
+        ).fetchall():
+            versions.setdefault(pk, {})[column] = hlc
+        return versions
+
     def deleted_rows(self, table):
         """Row key -> timestamp of its delete, for deleted rows whose marker is still kept.
         The timestamp's site id says which device deleted it."""

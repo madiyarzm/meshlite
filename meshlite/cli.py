@@ -1,7 +1,7 @@
 """Glue: the meshlite command line.
 
     meshlite init [--name NAME]     create notes.db for this device
-    meshlite serve                  run the notes app, the dashboard and syncing (Ctrl+C stops)
+    meshlite serve                  run the notes app, Studio and syncing (Ctrl+C stops)
     meshlite peers                  devices on this network
     meshlite status                 what this device has, and how far it has seen each device
     meshlite sync [HOST[:PORT]]     sync once: with HOST, or with every device found on the network
@@ -112,7 +112,7 @@ def command_serve(args):
     db.set_setting("port", node.port)
     print(f"{node.name} (site {db.site_id})")
     print(f"  notes:      http://localhost:{node.port}")
-    print(f"  dashboard:  http://localhost:{node.port}/dashboard")
+    print(f"  studio:     http://localhost:{node.port}/studio")
     if args.host in ("0.0.0.0", ""):
         addresses = [ip for ip in local_addresses() if ip != "127.0.0.1"]
         if addresses:
@@ -312,7 +312,7 @@ def main(argv=None):
     init.add_argument("--name", help="this device's name (default: the computer's name)")
     init.set_defaults(run=command_init)
 
-    serve = commands.add_parser("serve", help="run the notes app, dashboard and syncing")
+    serve = commands.add_parser("serve", help="run the notes app, Studio and syncing")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     serve.add_argument("--peer", action="append", default=[],

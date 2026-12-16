@@ -4,78 +4,74 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>meshlite notes</title>
-<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/studio.css">
 <style>
-  /* Device strip: the one loud thing on the page. Each of your devices, and whether it has
-     the same notes as this one. */
+  /* The notes app: an app people use, built on the library. Same design system as Studio. */
+  .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; min-height: 56px; padding: 8px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar h1 { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+  .bar h1 svg { width: 20px; height: 20px; }
+  .bar .spacer { flex: 1; }
+  .bar a.studio { font-size: 13px; color: var(--text-2); }
+
   .devices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .device { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: 999px; border: 1px solid var(--rule); background: var(--ground); font-size: 14px; white-space: nowrap; }
+  .device { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 12.5px; white-space: nowrap; }
   .device b { font-weight: 600; }
-  .device span { color: var(--muted); }
-  .device.self { background: var(--sheet); border-color: var(--ink); }
-  .device.same { border-color: color-mix(in srgb, var(--merge) 45%, var(--rule)); }
-  .device.away span, .device.syncing span { color: var(--ink); }
-  .device.looking { border-style: dashed; color: var(--muted); }
+  .device span { color: var(--text-3); }
+  .device .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+  .device.self { border-color: rgba(77, 141, 255, .45); background: var(--accent-soft); }
+  .device.same .dot, .device.self .dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .device.syncing .dot { background: var(--warn); }
+  .device.away .dot { background: var(--bad); }
+  .device.away span { color: var(--bad); }
+  .device.looking { border-style: dashed; color: var(--text-3); }
 
-  .notice { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: color-mix(in srgb, var(--behind) 14%, var(--sheet)); border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .notice { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: var(--warn-soft); border-bottom: 1px solid rgba(242, 178, 76, .25); color: var(--text); font-size: 13px; }
   .notice p { flex: 1; }
-  .notice button { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; font-size: 14px; }
+  .notice button { background: none; border: 0; padding: 0; cursor: pointer; color: var(--warn); font-size: 13px; }
 
-  .notes { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 53px); }
-  @media (max-width: 760px) { .notes { grid-template-columns: minmax(0, 1fr); } .list { border-right: 0 !important; border-bottom: 1px solid var(--rule); max-height: 40vh; } }
+  .notes { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 57px); }
+  @media (max-width: 760px) { .notes { grid-template-columns: minmax(0, 1fr); height: auto; } .list { border-right: 0 !important; border-bottom: 1px solid var(--line); max-height: 40vh; } }
 
-  .list { background: var(--sheet); border-right: 1px solid var(--rule); padding: 16px 0; overflow: auto; }
-  .list .new { margin: 0 16px 12px; }
-  .list ol { list-style: none; margin: 0; padding: 0; }
-  .list li button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid transparent; padding: 10px 16px 10px 13px; cursor: pointer; }
-  .list li button:hover { background: var(--ground); }
-  .list li button[aria-current="true"] { background: var(--ground); border-left-color: var(--ink); }
-  /* A change from another device just arrived: show which note, then fade. */
-  @keyframes arrived { from { background: color-mix(in srgb, var(--merge) 30%, transparent); } }
+  .list { background: var(--panel); border-right: 1px solid var(--line); padding: 14px 0; overflow: auto; }
+  .list .new { margin: 0 14px 12px; }
+  .list ol { list-style: none; margin: 0; padding: 0 8px; display: grid; gap: 2px; }
+  .list li button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 9px 10px; cursor: pointer; }
+  .list li button:hover { background: var(--raised); }
+  .list li button[aria-current="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+  @keyframes arrived { from { background: rgba(62, 207, 142, 0.2); } }
   .list li button.arrived { animation: arrived 2.4s ease-out; }
+  .list .title { display: block; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .title.untitled { color: var(--text-3); font-weight: 400; }
+  .list .snippet { display: block; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .who { display: block; font-size: 12px; color: var(--text-3); margin-top: 3px; }
+  .list .who.remote { color: var(--ok); }
+  .list .none { padding: 4px 12px; font-size: 13px; color: var(--text-3); }
 
-  /* Inside the demo page: three of these side by side. */
-  body.embedded .bar { padding: 6px 14px; }
-  body.embedded .bar h1, body.embedded .bar a { display: none; }
-  body.embedded .notes { min-height: 0; height: calc(100vh - 46px); }
-  body.embedded .list { overflow: auto; }
-  body.embedded .list { max-height: 36vh; padding: 10px 0; }
-  body.embedded .editor { padding: 16px 18px; }
-  body.embedded .sheet input { font-size: 23px; margin-bottom: 8px; }
-  body.embedded .sheet textarea { font-size: 16px; min-height: 24vh; }
-  body.embedded .empty { margin-top: 4vh; }
-  .list .title { display: block; font-family: var(--note); font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .list .title.untitled { color: var(--faint); font-weight: 400; }
-  .list .snippet { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .list .who { display: block; font-size: 12px; color: var(--faint); margin-top: 2px; }
-  .list .who.remote { color: var(--merge); }
-  .list .none { padding: 4px 16px; font-size: 14px; color: var(--muted); }
-
-  .editor { padding: 28px 40px 24px; display: flex; flex-direction: column; min-width: 0; }
+  .editor { padding: 34px 48px 24px; display: flex; flex-direction: column; min-width: 0; overflow: auto; }
   @media (max-width: 760px) { .editor { padding: 20px 16px; } }
-  .sheet { display: flex; flex-direction: column; flex: 1; max-width: 68ch; width: 100%; }
-  .sheet input, .sheet textarea { border: 0; background: transparent; font-family: var(--note); padding: 0; resize: none; }
+  .sheet { display: flex; flex-direction: column; flex: 1; max-width: 70ch; width: 100%; }
+  .sheet input, .sheet textarea { border: 0; background: transparent; padding: 0; resize: none; color: var(--text); }
   .sheet input:focus-visible, .sheet textarea:focus-visible { outline: none; }
-  .sheet input { font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; margin-bottom: 14px; }
-  .sheet textarea { flex: 1; min-height: 50vh; font-size: 18px; line-height: 1.65; }
-  .sheet input::placeholder, .sheet textarea::placeholder { color: var(--faint); }
-  .sheet footer { display: flex; align-items: center; gap: 12px; padding-top: 14px; margin-top: 10px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--muted); }
+  .sheet input { font: 650 30px/1.2 var(--sans); letter-spacing: -0.02em; margin-bottom: 16px; }
+  .sheet textarea { flex: 1; min-height: 50vh; font: 17px/1.7 var(--note); color: #d6deee; }
+  .sheet input::placeholder, .sheet textarea::placeholder { color: var(--text-3); }
+  .sheet footer { display: flex; align-items: center; gap: 12px; padding-top: 14px; margin-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-3); }
   .sheet footer p { flex: 1; }
-  .gone { padding: 12px 14px; margin-bottom: 18px; border-radius: 8px; border: 1px solid var(--cut); background: color-mix(in srgb, var(--cut) 8%, var(--sheet)); font-size: 14px; display: flex; gap: 12px; align-items: center; }
+  .gone { padding: 12px 14px; margin-bottom: 20px; border-radius: var(--r-panel); border: 1px solid rgba(242, 109, 109, .35); background: var(--bad-soft); font-size: 13px; display: flex; gap: 12px; align-items: center; }
   .gone p { flex: 1; }
   .empty { max-width: 46ch; margin-top: 12vh; }
-  .empty h2 { font-family: var(--note); font-size: 26px; font-weight: 600; margin-bottom: 10px; }
-  .empty p { color: var(--muted); }
+  .empty h2 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; margin-bottom: 10px; }
+  .empty p { color: var(--text-2); }
   .empty p + p { margin-top: 8px; }
 </style>
 </head>
 <body>
 <header class="bar">
-  <h1>meshlite notes</h1>
+  <h1><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="6" cy="7" r="3" fill="#4d8dff"/><circle cx="18" cy="7" r="3" fill="#b08cff"/><circle cx="12" cy="18" r="3" fill="#36d3c3"/><path d="M8.6 8.4 10.8 15M15.4 8.4 13.2 15M9 7h6" stroke="#8db4ff" stroke-width="1.4" stroke-linecap="round"/></svg>meshlite notes</h1>
   <div class="devices" id="devices" aria-live="polite" aria-label="Your devices"></div>
   <span class="spacer"></span>
   <button class="btn" id="offline" type="button">Go offline</button>
-  <a href="/dashboard">Dashboard</a>
+  <a class="studio" href="/studio">Open Studio</a>
 </header>
 <div class="notice" id="notice" role="status" hidden>
   <p id="notice-text"></p>
@@ -477,17 +473,6 @@ async function start() {
   setInterval(pollEvents, 1000);
   setInterval(renderList, 15000);  // keep "x min ago" current
 }
-// The demo page (meshlite demo) shows this page in a frame and may ask it to open a note.
-if (window.self !== window.top) document.body.classList.add("embedded");
-window.addEventListener("message", async (event) => {
-  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(event.origin)) return;
-  const message = event.data || {};
-  if (message.type === "meshlite-open" && typeof message.id === "string") {
-    await refreshNotes(true);
-    if (state.notes.some((note) => note.id === message.id)) openNote(message.id);
-  }
-});
-
 start();
 </script>
 </body>

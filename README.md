@@ -5,21 +5,35 @@ the database. Devices on the same Wi-Fi find each other and swap only the change
 missing. Changes merge column by column (the newer edit wins; a delete wins over an edit). No
 account, no server.
 
-Comes with a small notes app and a dashboard, to try it on two laptops.
+Comes with **meshlite Studio** (a data browser and sync inspector, like Prisma Studio next to
+your app), a small notes app, and a simulator for demos.
 
 **Status:** build plan steps 1–4. There is **no encryption or authentication yet** (step 7):
 anyone on the same network can read and change the notes. Use a network you trust.
 
-## The demo: three devices on one screen
+## Studio
+
+Every `meshlite serve` also serves **Studio** at http://localhost:8470/studio:
+
+- **Data**: browse and edit any synced table. Each cell shows which device changed it last
+  (hover for when). Cells that just arrived from another device flash green.
+- **Sync**: this device, the devices it knows and how it reaches them, whether each has the same
+  data, how far it has every device's changes, and a live activity feed. Go offline from here.
+- **Change log**: the log itself, one entry per cell, filterable by device.
+- **Simulator**: below.
+
+## The simulator: three devices on one screen
 
 ```
 uv run meshlite demo
 ```
 
-This starts three devices (Laptop A, B and C) on this computer and opens a page that shows
-their notes apps side by side, with a diagram of the network. Each device is a separate
-`meshlite serve` process with its own SQLite file, syncing over HTTP. In the diagram, devices
-with identical data have the same color.
+This starts three devices (Laptop A, B and C) on this computer and opens Studio with the
+simulator. Each device is a separate `meshlite serve` process with its own SQLite file, syncing
+over HTTP. The network diagram shows connections, which devices have the same data, and changes
+travelling between devices as they sync. Each device's notes show, per field, which device wrote
+it. With the device switcher at the top, the Data, Sync and Change log views inspect any of the
+three.
 
 Press **Start**, then **Space** (or **Next step**) to go through the scenario one step at a time
 while you explain it, or **Play** to run all nine steps with a pause after each, about 80 s in
@@ -40,9 +54,8 @@ total, for filming. **Start over** gives three fresh, empty devices.
 Each step acts through the devices' own APIs and shows its checks as ✓ or ✗ as it runs. The same
 scenario runs without a browser, as a test: `uv run meshlite demo --headless`.
 
-Filming tips: a full-screen browser window at 1440 px or wider; the system's dark or light mode is
-followed. You can also click into any of the three apps during the demo and type: they are the
-real apps.
+Filming tips: a full-screen browser window at 1440 px or wider. You can switch to Data during the
+demo and edit a cell on any device: it is the real database.
 
 ## Quickstart: two laptops, about 10 minutes
 
@@ -77,8 +90,8 @@ macOS asks two questions the first time. Allow both:
 If both change the same field, the later change wins on both. If one laptop deletes a note that
 the other changed, the note stays deleted and the page says so.
 
-The dashboard (**http://localhost:8470/dashboard**) shows each device, whether it has the same
-data, and every sync as it happens.
+Studio (**http://localhost:8470/studio**) shows each device, whether it has the same data,
+the data itself, and every sync as it happens.
 
 ### If the laptops don't find each other
 
@@ -139,7 +152,7 @@ column nullable or with a default (a row can arrive one column at a time). Write
 ## Tests and measurements
 
 ```
-uv run pytest                                  # 66 tests, including the demo scenario
+uv run pytest                                  # 67 tests, including the demo scenario
 uv run python -m meshlite.sim --runs 500       # randomized runs: loss, partitions, reboots, late messages
 uv run python -m meshlite.cluster --devices 4  # 4 real processes, mDNS, random disconnects
 ```
@@ -159,7 +172,8 @@ meshlite/hlc.py      hybrid logical clock
 meshlite/db.py       change log, triggers, merge rule, sync protocol, tombstone cleanup (core)
 meshlite/net.py      the protocol over HTTP + JSON
 meshlite/node.py     a running device: server, mDNS discovery, sync loop, events
-meshlite/app.py      the demo notes app; web/ has its page, the dashboard and the demo page
+meshlite/app.py      the demo notes app (web/index.html)
+meshlite/studio.py   Studio's API; web/studio.* is Studio itself, with the simulator
 meshlite/demo.py     the scripted three-device demo
 meshlite/cli.py      command line
 meshlite/sim.py      randomized simulator; cluster.py: real processes
