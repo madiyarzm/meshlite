@@ -11,6 +11,7 @@
     meshlite list
     meshlite forget SITE            remove a device that will never come back
     meshlite digest                 fingerprint of the data; equal on two devices = identical
+    meshlite demo [--headless]      the scripted three-device demo (its own devices; no --db)
 
 Every command takes --db PATH (default: notes.db in the current folder).
 """
@@ -288,6 +289,12 @@ def command_forget(args):
     print(f"forgot {args.site}: it no longer holds back cleanup, and its syncs are refused")
 
 
+def command_demo(args):
+    from . import demo
+
+    sys.exit(demo.main(headless=args.headless, port=args.port, open_browser=not args.no_browser))
+
+
 def command_digest(args):
     db = open_db(args.db)
     print(f"{db.digest()}  ({len(db.rows('notes'))} notes, {len(db.changes())} log entries, "
@@ -343,6 +350,13 @@ def main(argv=None):
     forget.set_defaults(run=command_forget)
 
     commands.add_parser("digest", help="fingerprint of the data").set_defaults(run=command_digest)
+
+    demo = commands.add_parser("demo", help="the scripted three-device demo")
+    demo.add_argument("--headless", action="store_true",
+                      help="run the scenario in the terminal and report the checks")
+    demo.add_argument("--port", type=int, default=8480, help="the demo page's port")
+    demo.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    demo.set_defaults(run=command_demo)
 
     args = parser.parse_args(argv)
     try:

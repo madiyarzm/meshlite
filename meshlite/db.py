@@ -434,6 +434,15 @@ class MeshDB:
         ).fetchall()
         return dict(rows)
 
+    def deleted_rows(self, table):
+        """Row key -> timestamp of its delete, for deleted rows whose marker is still kept.
+        The timestamp's site id says which device deleted it."""
+        self._tracked_table(table)
+        rows = self.conn.execute(
+            "SELECT pk, hlc FROM meshlite_log WHERE tbl = ? AND col = ?", (table, DELETED)
+        ).fetchall()
+        return dict(rows)
+
     def setting(self, key, default=None):
         """A value kept on this device only (never synced), e.g. its display name."""
         value = self._read_meta(f"setting:{key}")
@@ -832,14 +841,18 @@ class MeshDB:
             )
             return NEW
 
-        # For the app: did this device change the row? Then its edit is lost to the delete.
-        own_entry = conn.execute(
-            "SELECT 1 FROM meshlite_log WHERE tbl = ? AND pk = ? AND col != ? "
+        # For the app: is an edit made here lost to this delete? Only if the deleting device
+        # can't have seen it: the edit is newer than the delete (a device that saw it would
+        # have stamped its delete later), or that device hasn't reported having it.
+        newest_own = conn.execute(
+            "SELECT max(hlc) FROM meshlite_log WHERE tbl = ? AND pk = ? AND col != ? "
             "AND substr(hlc, -16) = ?",
             (change.tbl, change.pk, DELETED, self.site_id),
-        ).fetchone()
-        if own_entry is not None:
-            self._removed_own += 1
+        ).fetchone()[0]
+        if newest_own is not None:
+            deleter_has_seen = self.known().get(site_of(change.hlc), {}).get(self.site_id, "")
+            if newest_own > change.hlc or deleter_has_seen < newest_own:
+                self._removed_own += 1
         conn.execute(
             "INSERT INTO meshlite_log(tbl, pk, col, val, hlc) VALUES (?, ?, ?, NULL, ?)",
             (change.tbl, change.pk, DELETED, change.hlc),

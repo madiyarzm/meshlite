@@ -10,6 +10,40 @@ Comes with a small notes app and a dashboard, to try it on two laptops.
 **Status:** build plan steps 1–4. There is **no encryption or authentication yet** (step 7):
 anyone on the same network can read and change the notes. Use a network you trust.
 
+## The demo: three devices on one screen
+
+```
+uv run meshlite demo
+```
+
+This starts three devices (Laptop A, B and C) on this computer and opens a page that shows
+their notes apps side by side, with a diagram of the network. Each device is a separate
+`meshlite serve` process with its own SQLite file, syncing over HTTP. In the diagram, devices
+with identical data have the same color.
+
+Press **Start**, then **Space** (or **Next step**) to go through the scenario one step at a time
+while you explain it, or **Play** to run all nine steps with a pause after each, about 80 s in
+total, for filming. **Start over** gives three fresh, empty devices.
+
+| Step | What happens | What it checks |
+|---|---|---|
+| 1 | A writes two notes | B and C get them; all identical |
+| 2 | B adds a line | it reaches A and C, in milliseconds |
+| 3 | C goes offline | A and B notice; C keeps its notes |
+| 4 | A renames a note, C adds a line to it, while apart | their data differs (C turns amber) |
+| 5 | C reconnects | the note has A's title and C's line, everywhere |
+| 6 | A and B rename the same note while apart | every device keeps B's later title |
+| 7 | A deletes a note that offline C edits | it stays deleted; C says its edit was lost |
+| 8 | B is away while A and C add 5 notes | B receives exactly the 10 missing changes |
+| 9 | Final checks on every database file | identical, table matches log, delete marker cleaned up |
+
+Each step acts through the devices' own APIs and shows its checks as ✓ or ✗ as it runs. The same
+scenario runs without a browser, as a test: `uv run meshlite demo --headless`.
+
+Filming tips: a full-screen browser window at 1440 px or wider; the system's dark or light mode is
+followed. You can also click into any of the three apps during the demo and type: they are the
+real apps.
+
 ## Quickstart: two laptops, about 10 minutes
 
 You need two computers on the same Wi-Fi, each with Python 3.12+ and
@@ -74,6 +108,7 @@ uv run meshlite sync [HOST]            sync once, with HOST or every device foun
 uv run meshlite add "Title" "Text"     add a note; also edit, delete, list
 uv run meshlite forget SITE            remove a device that will never come back
 uv run meshlite digest                 fingerprint: equal on two devices = identical data
+uv run meshlite demo [--headless]      the scripted three-device demo
 ```
 
 Every command takes `--db PATH` (default `notes.db`). For two devices on one computer, use two
@@ -104,7 +139,7 @@ column nullable or with a default (a row can arrive one column at a time). Write
 ## Tests and measurements
 
 ```
-uv run pytest                                  # 64 tests: clock, merge, sync protocol, network, app
+uv run pytest                                  # 66 tests, including the demo scenario
 uv run python -m meshlite.sim --runs 500       # randomized runs: loss, partitions, reboots, late messages
 uv run python -m meshlite.cluster --devices 4  # 4 real processes, mDNS, random disconnects
 ```
@@ -124,7 +159,8 @@ meshlite/hlc.py      hybrid logical clock
 meshlite/db.py       change log, triggers, merge rule, sync protocol, tombstone cleanup (core)
 meshlite/net.py      the protocol over HTTP + JSON
 meshlite/node.py     a running device: server, mDNS discovery, sync loop, events
-meshlite/app.py      the demo notes app; web/ has its page and the dashboard
+meshlite/app.py      the demo notes app; web/ has its page, the dashboard and the demo page
+meshlite/demo.py     the scripted three-device demo
 meshlite/cli.py      command line
 meshlite/sim.py      randomized simulator; cluster.py: real processes
 tests/

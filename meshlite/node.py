@@ -317,6 +317,7 @@ class Node:
         self.stopping = threading.Event()
         self.discover = discover
         self.discovery = None
+        self.deleted_here = []  # note ids deleted through this device's app (app.py)
         db = MeshDB(db_path)
         self.site_id = db.site_id
         self.name = db.setting("name", default_device_name())
@@ -404,6 +405,12 @@ class Node:
             else:
                 peer.add_addresses([address])
                 is_new = False
+                if peer.state in ("offline", "unreachable"):
+                    # It just reached us, so it's back: try it now instead of after the backoff.
+                    peer.state = "ok"
+                    peer.failures = 0
+                    peer.next_try = 0.0
+                    self.wake.set()
         if is_new:
             self.events.add("peer", peer=site, text=f"synced with us from {address}")
 
@@ -426,6 +433,7 @@ class Node:
                     self.peers[site] = peer
                 else:
                     peer.addresses.insert(0, address)
+                    peer.name = peer.name or str(answer.get("name", ""))
                 peer.working_address = address
             self.events.add("peer", peer=site, text=f"given by hand at {address}")
         self.manual = still_unknown

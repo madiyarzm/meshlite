@@ -72,7 +72,19 @@ class AppHandler(Handler):
                     "changed_here": changed_by == db.site_id,
                 })
             notes.sort(key=lambda note: note["changed_at"] or 0, reverse=True)
-            self.send_json(200, {"site": db.site_id, "digest": db.digest(), "notes": notes})
+            deleted = {}
+            # Deleted through this app: remembered here, since the delete's marker in the log
+            # can be cleaned up within moments once every device has it.
+            for note_id in self.node.deleted_here:
+                deleted[note_id] = {"by": db.site_id, "at": None, "by_name": names[db.site_id],
+                                    "here": True}
+            for note_id, hlc in db.deleted_rows("notes").items():
+                deleted_at, _, deleted_by = parse_hlc(hlc)
+                deleted[note_id] = {"by": deleted_by, "at": deleted_at,
+                                    "by_name": names.get(deleted_by, deleted_by[:6]),
+                                    "here": deleted_by == db.site_id}
+            self.send_json(200, {"site": db.site_id, "digest": db.digest(), "notes": notes,
+                                 "deleted": deleted})
         finally:
             db.close()
 
@@ -133,6 +145,8 @@ class AppHandler(Handler):
                 conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
         finally:
             db.close()
+        self.node.deleted_here.append(note_id)
+        del self.node.deleted_here[:-100]  # only the recent ones matter to an open page
         self.changed("deleted a note")
         self.send_json(200, {"ok": True})
 

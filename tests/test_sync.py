@@ -365,3 +365,18 @@ def test_receive_reports_own_changed_rows_removed_by_a_delete():
     result = laptop_b.receive(laptop_a.batch_for(laptop_b.summary()))
     assert result.removed_own == 1
     assert laptop_b.rows("notes") == []
+
+
+def test_an_edit_the_deleter_had_seen_is_not_reported_as_lost():
+    laptop_a, _ = make_device()
+    laptop_b, _ = make_device()
+    note_id = add_note(laptop_a, "note")
+    sync(laptop_a, laptop_b)
+    edit(laptop_b, note_id, "title", "B renamed it")
+    for _ in range(2):
+        sync(laptop_a, laptop_b)  # A sees the rename, and B hears that A has it
+    delete(laptop_a, note_id)  # A deletes knowing about B's rename
+    result = laptop_b.receive(laptop_a.batch_for(laptop_b.summary()))
+    assert result.removed_own == 0
+    assert laptop_b.rows("notes") == []
+    # (With only two devices, B cleans the marker up at once: A already has it.)
