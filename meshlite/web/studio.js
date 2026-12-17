@@ -671,7 +671,8 @@ function SimulatorView(page) {
   const playButton = h("button", { class: "btn", type: "button", onclick: play });
   const restartButton = h("button", { class: "btn quiet", type: "button", onclick: restart }, icon("restart"), "Start over");
   const stepper = h("ol", { class: "stepper" });
-  const topology = svg("svg", { class: "topology large", viewBox: "0 0 1000 262", role: "img", "aria-label": "Laptops A, B and C and the links between them" });
+  // The drawing area is cropped to the devices, so they fill the panel at any width.
+  const topology = svg("svg", { class: "topology large", viewBox: "180 0 640 262", role: "img", "aria-label": "Laptops A, B and C and the links between them" });
   const verdict = h("span", { class: "pill" });
   const stepNo = h("p", { class: "step-no" });
   const stepTitle = h("h2");
